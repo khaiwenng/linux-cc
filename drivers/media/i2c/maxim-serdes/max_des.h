@@ -23,8 +23,8 @@ struct max_des_remap {
 struct max_des_link {
 	unsigned int index;
 	bool enabled;
-	enum max_gmsl_version version;
-	struct max_i2c_xlate ser_xlate;
+	enum max_serdes_gmsl_version version;
+	struct max_serdes_i2c_xlate ser_xlate;
 };
 
 struct max_des_pipe_mode {
@@ -42,6 +42,8 @@ struct max_des_pipe {
 	unsigned int phy_id;
 	struct max_des_remap *remaps;
 	unsigned int num_remaps;
+	struct max_serdes_vc_remap *vc_remaps;
+	unsigned int num_vc_remaps;
 	struct max_des_pipe_mode mode;
 	bool enabled;
 };
@@ -60,7 +62,6 @@ struct max_des_phy {
 	enum v4l2_mbus_type bus_type;
 	struct max_des_phy_mode mode;
 	bool enabled;
-	bool active;
 };
 
 struct max_des;
@@ -71,43 +72,58 @@ struct max_des_ops {
 	unsigned int num_links;
 	unsigned int num_remaps_per_pipe;
 	unsigned int versions;
+	unsigned int modes;
 	bool fix_tx_ids;
-	bool select_resets_link;
+	bool use_atr;
+	bool needs_single_link_version;
+	bool needs_unique_stream_id;
 
-	struct max_phys_configs phys_configs;
+	struct max_serdes_phys_configs phys_configs;
+	struct max_serdes_tpg_entries tpg_entries;
+	enum max_serdes_gmsl_mode tpg_mode;
+	unsigned int tpg_patterns;
 
+#ifdef CONFIG_VIDEO_ADV_DEBUG
 	int (*reg_read)(struct max_des *des, unsigned int reg, unsigned int *val);
 	int (*reg_write)(struct max_des *des, unsigned int reg, unsigned int val);
-	int (*log_status)(struct max_des *des, const char *name);
-	int (*log_pipe_status)(struct max_des *des, struct max_des_pipe *pipe,
-			       const char *name);
-	int (*log_phy_status)(struct max_des *des, struct max_des_phy *phy,
-			      const char *name);
+#endif
+	int (*log_status)(struct max_des *des);
+	int (*log_pipe_status)(struct max_des *des, struct max_des_pipe *pipe);
+	int (*log_phy_status)(struct max_des *des, struct max_des_phy *phy);
 	int (*set_enable)(struct max_des *des, bool enable);
+	int (*set_tpg)(struct max_des *des, const struct max_serdes_tpg_entry *entry);
 	int (*init)(struct max_des *des);
 	int (*init_phy)(struct max_des *des, struct max_des_phy *phy);
 	int (*set_phy_mode)(struct max_des *des, struct max_des_phy *phy,
 			    struct max_des_phy_mode *mode);
-	int (*set_phy_active)(struct max_des *des, struct max_des_phy *phy,
+	int (*set_phy_enable)(struct max_des *des, struct max_des_phy *phy,
 			      bool active);
 	int (*set_pipe_stream_id)(struct max_des *des, struct max_des_pipe *pipe,
 				  unsigned int stream_id);
+	int (*set_pipe_link)(struct max_des *des, struct max_des_pipe *pipe,
+			     struct max_des_link *link);
 	int (*set_pipe_phy)(struct max_des *des, struct max_des_pipe *pipe,
 			    struct max_des_phy *phy);
+	int (*set_pipe_tunnel_phy)(struct max_des *des, struct max_des_pipe *pipe,
+				   struct max_des_phy *phy);
 	int (*set_pipe_enable)(struct max_des *des, struct max_des_pipe *pipe,
 			       bool enable);
 	int (*set_pipe_remap)(struct max_des *des, struct max_des_pipe *pipe,
 			      unsigned int i, struct max_des_remap *remap);
 	int (*set_pipe_remaps_enable)(struct max_des *des, struct max_des_pipe *pipe,
 				      unsigned int mask);
+	int (*set_pipe_vc_remap)(struct max_des *des, struct max_des_pipe *pipe,
+				 unsigned int i, struct max_serdes_vc_remap *vc_remap);
+	int (*set_pipe_vc_remaps_enable)(struct max_des *des, struct max_des_pipe *pipe,
+					 unsigned int mask);
 	int (*set_pipe_mode)(struct max_des *des, struct max_des_pipe *pipe,
 			     struct max_des_pipe_mode *mode);
 	int (*set_pipe_tunnel_enable)(struct max_des *des, struct max_des_pipe *pipe,
 				      bool enable);
 	int (*init_link)(struct max_des *des, struct max_des_link *link);
 	int (*select_links)(struct max_des *des, unsigned int mask);
-	int (*select_link_version)(struct max_des *des, struct max_des_link *link,
-				   enum max_gmsl_version version);
+	int (*set_link_version)(struct max_des *des, struct max_des_link *link,
+				enum max_serdes_gmsl_version version);
 };
 
 struct max_des_priv;
@@ -120,9 +136,11 @@ struct max_des {
 	struct max_des_phy *phys;
 	struct max_des_pipe *pipes;
 	struct max_des_link *links;
+	const struct max_serdes_tpg_entry *tpg_entry;
+	enum max_serdes_tpg_pattern tpg_pattern;
 
 	unsigned int phys_config;
-	bool tunnel;
+	enum max_serdes_gmsl_mode mode;
 	bool active;
 };
 
