@@ -5,26 +5,26 @@
  * Copyright (C) 2025 Analog Devices Inc.
  */
 
+#include <linux/bitfield.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
 #include <linux/of_graph.h>
 #include <linux/regmap.h>
+
+#include <media/mipi-csi2.h>
 
 #include "max_des.h"
 
 #define MAX9296A_REG0				0x0
 
 #define MAX9296A_REG1				0x1
-#define MAX9296A_REG1_DIS_REM_CC_A		BIT(4)
 #define MAX9296A_REG1_RX_RATE_A			GENMASK(1, 0)
-#define MAX9296A_REG1_RX_RATE_6Gbps		0b10
-#define MAX9296A_REG1_RX_RATE_12Gbps		0b11
+#define MAX9296A_REG1_RX_RATE_3GBPS		0b01
+#define MAX9296A_REG1_RX_RATE_6GBPS		0b10
+#define MAX9296A_REG1_RX_RATE_12GBPS		0b11
 
 #define MAX9296A_REG2				0x2
 #define MAX9296A_REG2_VID_EN(p)			BIT((p) + 4)
-
-#define MAX9296A_REG3				0x3
-#define MAX9296A_REG3_DIS_REM_CC_B		BIT(2)
 
 #define MAX9296A_REG4				0x4
 #define MAX9296A_REG4_GMSL3_X(x)		BIT((x) + 6)
@@ -45,6 +45,12 @@
 #define MAX9296A_MIPI_TX0(x)			(0x28 + (x) * 0x5000)
 #define MAX9296A_MIPI_TX0_RX_FEC_EN		BIT(1)
 
+#define MAX9296A_IO_CHK0			0x38
+#define MAX9296A_IO_CHK0_PIN_DRV_EN_0		GENMASK(1, 0)
+#define MAX9296A_IO_CHK0_PIN_DRV_EN_0_25MHZ	0b00
+#define MAX9296A_IO_CHK0_PIN_DRV_EN_0_75MHZ	0b01
+#define MAX9296A_IO_CHK0_PIN_DRV_EN_0_USE_PIPE	0b10
+
 #define MAX9296A_RX50(p)			(0x50 + (p))
 #define MAX9296A_RX50_STR_SEL			GENMASK(1, 0)
 
@@ -53,9 +59,47 @@
 
 #define MAX9296A_VIDEO_PIPE_SEL			0x161
 #define MAX9296A_VIDEO_PIPE_SEL_STREAM(p)	(GENMASK(1, 0) << ((p) * 3))
+#define MAX9296A_VIDEO_PIPE_SEL_LINK(p)		BIT(2 + (p) * 3)
 
-#define MAX9296A_VPRBS(p)			(0x1dc + (p) * 0x20)
+#define MAX9296A_VPRBS(p)			(0x1fc + (p) * 0x20)
 #define MAX9296A_VPRBS_VIDEO_LOCK		BIT(0)
+#define MAX9296A_VPRBS_PATGEN_CLK_SRC		BIT(7)
+#define MAX9296A_VPRBS_PATGEN_CLK_SRC_150MHZ	0b0
+#define MAX9296A_VPRBS_PATGEN_CLK_SRC_600MHZ	0b1
+
+#define MAX9296A_PATGEN_0			0x240
+#define MAX9296A_PATGEN_0_VTG_MODE		GENMASK(1, 0)
+#define MAX9296A_PATGEN_0_VTG_MODE_FREE_RUNNING	0b11
+#define MAX9296A_PATGEN_0_DE_INV		BIT(2)
+#define MAX9296A_PATGEN_0_HS_INV		BIT(3)
+#define MAX9296A_PATGEN_0_VS_INV		BIT(4)
+#define MAX9296A_PATGEN_0_GEN_DE		BIT(5)
+#define MAX9296A_PATGEN_0_GEN_HS		BIT(6)
+#define MAX9296A_PATGEN_0_GEN_VS		BIT(7)
+
+#define MAX9296A_PATGEN_1			0x241
+#define MAX9296A_PATGEN_1_PATGEN_MODE		GENMASK(5, 4)
+#define MAX9296A_PATGEN_1_PATGEN_MODE_DISABLED	0b00
+#define MAX9296A_PATGEN_1_PATGEN_MODE_CHECKER	0b11
+#define MAX9296A_PATGEN_1_PATGEN_MODE_GRADIENT	0b10
+
+#define MAX9296A_VS_DLY_2			0x242
+#define MAX9296A_VS_HIGH_2			0x245
+#define MAX9296A_VS_LOW_2			0x248
+#define MAX9296A_V2H_2				0x24b
+#define MAX9296A_HS_HIGH_1			0x24e
+#define MAX9296A_HS_LOW_1			0x250
+#define MAX9296A_HS_CNT_1			0x252
+#define MAX9296A_V2D_2				0x254
+#define MAX9296A_DE_HIGH_1			0x257
+#define MAX9296A_DE_LOW_1			0x259
+#define MAX9296A_DE_CNT_1			0x25b
+#define MAX9296A_GRAD_INCR			0x25d
+#define MAX9296A_CHKR_COLOR_A_L			0x25e
+#define MAX9296A_CHKR_COLOR_B_L			0x261
+#define MAX9296A_CHKR_RPT_A			0x264
+#define MAX9296A_CHKR_RPT_B			0x265
+#define MAX9296A_CHKR_ALT			0x266
 
 #define MAX9296A_BACKTOP12			0x313
 #define MAX9296A_BACKTOP12_CSI_OUT_EN		BIT(1)
@@ -77,6 +121,9 @@
 #define MAX9296A_BACKTOP33			0x328
 #define MAX9296A_BACKTOP32_BPP12DBL(p)		BIT(p)
 
+#define MAX9296A_MIPI_PHY0			0x330
+#define MAX9296A_MIPI_PHY0_FORCE_CSI_OUT_EN	BIT(7)
+
 #define MAX9296A_MIPI_PHY2			0x332
 #define MAX9296A_MIPI_PHY2_PHY_STDBY_N(x)	(GENMASK(5, 4) << ((x) * 2))
 
@@ -86,13 +133,12 @@
 #define MAX9296A_MIPI_PHY5(x)			(0x335 + (x))
 #define MAX9296A_MIPI_PHY5_PHY_POL_MAP_0_1	GENMASK(1, 0)
 #define MAX9296A_MIPI_PHY5_PHY_POL_MAP_2_3	GENMASK(4, 3)
-#define MAX9296A_MIPI_PHY5_PHY_POL_MAP_CLK(x)	((x) == 0 ? BIT(5) : BIT(2))
+#define MAX9296A_MIPI_PHY5_PHY_POL_MAP_CLK(x)	BIT((x) == 0 ? 5 : 2)
 
-#define MAX9296A_MIPI_PHY18			(0x342)
+#define MAX9296A_MIPI_PHY18			0x342
 #define MAX9296A_MIPI_PHY18_CSI2_TX_PKT_CNT(x)	(GENMASK(3, 0) << (4 * (x)))
 
-#define MAX9296A_MIPI_PHY20			(0x342)
-#define MAX9296A_MIPI_PHY20_PHY_PKT_CNT(x)	(GENMASK(3, 0) << (4 * (x)))
+#define MAX9296A_MIPI_PHY20(x)			(0x344 + (x))
 
 #define MAX9296A_MIPI_TX3(x)			(0x403 + (x) * 0x40)
 #define MAX9296A_MIPI_TX3_DESKEW_INIT_8X32K	FIELD_PREP(GENMASK(2, 0), 0b001)
@@ -102,7 +148,7 @@
 #define MAX9296A_MIPI_TX4_DESKEW_PER_2K		FIELD_PREP(GENMASK(2, 0), 0b001)
 #define MAX9296A_MIPI_TX4_DESKEW_PER_AUTO	BIT(7)
 
-#define MAX9296A_MIPI_TX10(x)			(0x40a + 0x40 * (x))
+#define MAX9296A_MIPI_TX10(x)			(0x40a + (x) * 0x40)
 #define MAX9296A_MIPI_TX10_CSI2_LANE_CNT	GENMASK(7, 6)
 #define MAX9296A_MIPI_TX10_CSI2_CPHY_EN		BIT(5)
 
@@ -126,30 +172,27 @@
 #define MAX9296A_MIPI_TX51_ALT_MEM_MAP_10	BIT(2)
 #define MAX9296A_MIPI_TX51_ALT2_MEM_MAP_8	BIT(4)
 
-#define MAX9296A_MIPI_TX52(x)			(0x434 + 0x40 * (x))
+#define MAX9296A_MIPI_TX52(x)			(0x434 +  (x) * 0x40)
 #define MAX9296A_MIPI_TX52_TUN_DEST		BIT(1)
 #define MAX9296A_MIPI_TX52_TUN_EN		BIT(0)
 
 #define MAX9296A_GMSL1_EN			0xf00
 #define MAX9296A_GMSL1_EN_LINK_EN		GENMASK(1, 0)
 
-#define MAX9296A_RLMS3E(x)			(0x143e + 0x100 * (x))
-#define MAX9296A_RLMS3F(x)			(0x143f + 0x100 * (x))
-#define MAX9296A_RLMS49(x)			(0x1449 + 0x100 * (x))
-#define MAX9296A_RLMS7E(x)			(0x147e + 0x100 * (x))
-#define MAX9296A_RLMS7F(x)			(0x147f + 0x100 * (x))
-#define MAX9296A_RLMSA3(x)			(0x14a3 + 0x100 * (x))
-#define MAX9296A_RLMSA5(x)			(0x14a5 + 0x100 * (x))
-#define MAX9296A_RLMSD8(x)			(0x14d8 + 0x100 * (x))
+#define MAX9296A_RLMS3E(x)			(0x143e + (x) * 0x100)
+#define MAX9296A_RLMS3F(x)			(0x143f + (x) * 0x100)
+#define MAX9296A_RLMS49(x)			(0x1449 + (x) * 0x100)
+#define MAX9296A_RLMS7E(x)			(0x147e + (x) * 0x100)
+#define MAX9296A_RLMS7F(x)			(0x147f + (x) * 0x100)
+#define MAX9296A_RLMSA3(x)			(0x14a3 + (x) * 0x100)
+#define MAX9296A_RLMSA5(x)			(0x14a5 + (x) * 0x100)
+#define MAX9296A_RLMSD8(x)			(0x14d8 + (x) * 0x100)
 
-#define MAX9296A_DPLL_0(x)			(0x1c00 + ((x) == 0 ? 1 : 2) * 0x100)
+#define MAX9296A_DPLL_0(x)			(0x1c00 + (x) * 0x100)
 #define MAX9296A_DPLL_0_CONFIG_SOFT_RST_N	BIT(0)
 
-#define field_get(mask, val) (((val) & (mask)) >> __ffs(mask))
-#define field_prep(mask, val) (((val) << __ffs(mask)) & (mask))
-
-#define MAX9296A_PIPES_NUM		4
-#define MAX9296A_PHYS_NUM		2
+#define MAX9296A_PIPES_NUM			4
+#define MAX9296A_PHYS_NUM			2
 
 static const struct regmap_config max9296a_i2c_regmap = {
 	.reg_bits = 16,
@@ -168,56 +211,31 @@ struct max9296a_priv {
 };
 
 struct max9296a_chip_info {
+	const struct max_des_ops *ops;
+	const struct reg_sequence *rlms_adjust_sequence;
+	unsigned int rlms_adjust_sequence_len;
 	unsigned int max_register;
-	enum max_gmsl_version versions;
-	unsigned int num_pipes;
 	unsigned int pipe_hw_ids[MAX9296A_PIPES_NUM];
-	unsigned int phy_hw_ids[MAX9296A_PIPES_NUM];
-	unsigned int num_phys;
-	unsigned int num_links;
-	struct max_phys_configs phys_configs;
-	bool select_resets_link;
+	unsigned int phy_hw_ids[MAX9296A_PHYS_NUM];
+	bool use_atr;
 	bool has_per_link_reset;
 	bool phy0_lanes_0_1_on_second_phy;
 	bool polarity_on_physical_lanes;
 	bool supports_cphy;
 	bool supports_phy_log;
-	bool adjust_rlms;
-	bool fix_tx_ids;
-
-	int (*set_pipe_stream_id)(struct max_des *des, struct max_des_pipe *pipe,
-				  unsigned int stream_id);
-	int (*set_pipe_enable)(struct max_des *des, struct max_des_pipe *pipe,
-			       bool enable);
-	int (*set_pipe_phy)(struct max_des *des, struct max_des_pipe *pipe,
-			    struct max_des_phy *phy);
-	int (*set_pipe_tunnel_enable)(struct max_des *des, struct max_des_pipe *pipe,
-				      bool enable);
-	int (*select_links)(struct max_des *des, unsigned int mask);
-	int (*select_link_version)(struct max_des *des, struct max_des_link *link,
-				   enum max_gmsl_version version);
 };
 
 #define des_to_priv(_des) \
 	container_of(_des, struct max9296a_priv, des)
-
-#define MAX9296A_REG13				0xD
 
 static int max9296a_wait_for_device(struct max9296a_priv *priv)
 {
 	unsigned int i;
 	int ret;
 
-	pr_err("max9296a_wait_for_device\n");
 	for (i = 0; i < 10; i++) {
 		unsigned int val;
 
-		ret = regmap_read(priv->regmap, MAX9296A_REG13, &val);
-		if( val == 0x94 )
-			pr_err("max9296 dev id:%X\n", val);
-		else
-			pr_err("non max9296 dev id:%X\n", val);
-		
 		ret = regmap_read(priv->regmap, MAX9296A_REG0, &val);
 		if (!ret && val)
 			return 0;
@@ -245,11 +263,7 @@ static int max9296a_reset(struct max9296a_priv *priv)
 
 	msleep(100);
 
-	ret = max9296a_wait_for_device(priv);
-	if (ret)
-		return ret;
-
-	return 0;
+	return max9296a_wait_for_device(priv);
 }
 
 static unsigned int max9296a_pipe_id(struct max9296a_priv *priv,
@@ -264,16 +278,16 @@ static unsigned int max9296a_phy_id(struct max9296a_priv *priv,
 	return priv->info->phy_hw_ids[phy->index];
 }
 
-static int max9296a_reg_read(struct max_des *des, unsigned int reg,
-			     unsigned int *val)
+static int __maybe_unused max9296a_reg_read(struct max_des *des, unsigned int reg,
+					    unsigned int *val)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
 
 	return regmap_read(priv->regmap, reg, val);
 }
 
-static int max9296a_reg_write(struct max_des *des, unsigned int reg,
-			      unsigned int val)
+static int __maybe_unused max9296a_reg_write(struct max_des *des, unsigned int reg,
+					     unsigned int val)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
 
@@ -281,7 +295,7 @@ static int max9296a_reg_write(struct max_des *des, unsigned int reg,
 }
 
 static int max9626a_log_pipe_status(struct max_des *des,
-				    struct max_des_pipe *pipe, const char *name)
+				    struct max_des_pipe *pipe)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
 	unsigned int index = max9296a_pipe_id(priv, pipe);
@@ -292,14 +306,14 @@ static int max9626a_log_pipe_status(struct max_des *des,
 	if (ret)
 		return ret;
 
-	pr_info("%s: \tvideo_lock: %u\n", name,
-		!!(val & MAX9296A_VPRBS_VIDEO_LOCK));
+	dev_info(priv->dev, "\tvideo_lock: %u\n",
+		 !!(val & MAX9296A_VPRBS_VIDEO_LOCK));
 
 	return 0;
 }
 
 static int max9296a_log_phy_status(struct max_des *des,
-				   struct max_des_phy *phy, const char *name)
+				   struct max_des_phy *phy)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
 	unsigned int index = phy->index;
@@ -313,15 +327,14 @@ static int max9296a_log_phy_status(struct max_des *des,
 	if (ret)
 		return ret;
 
-	pr_info("%s: \tcsi2_pkt_cnt: %lu\n", name,
-		field_get(MAX9296A_MIPI_PHY18_CSI2_TX_PKT_CNT(index), val));
+	dev_info(priv->dev, "\tcsi2_pkt_cnt: %lu\n",
+		 field_get(MAX9296A_MIPI_PHY18_CSI2_TX_PKT_CNT(index), val));
 
-	ret = regmap_read(priv->regmap, MAX9296A_MIPI_PHY20, &val);
+	ret = regmap_read(priv->regmap, MAX9296A_MIPI_PHY20(index), &val);
 	if (ret)
 		return ret;
 
-	pr_info("%s: \tphy_pkt_cnt: %lu\n", name,
-		field_get(MAX9296A_MIPI_PHY20_PHY_PKT_CNT(index), val));
+	dev_info(priv->dev, "\tphy_pkt_cnt: %u\n", val);
 
 	return 0;
 }
@@ -334,18 +347,37 @@ static int max9296a_set_enable(struct max_des *des, bool enable)
 				  MAX9296A_BACKTOP12_CSI_OUT_EN, enable);
 }
 
+static int max9296a_init_tpg(struct max_des *des)
+{
+	const struct reg_sequence regs[] = {
+		{ MAX9296A_GRAD_INCR, MAX_SERDES_GRAD_INCR },
+		REG_SEQUENCE_3_LE(MAX9296A_CHKR_COLOR_A_L,
+				  MAX_SERDES_CHECKER_COLOR_A),
+		REG_SEQUENCE_3_LE(MAX9296A_CHKR_COLOR_B_L,
+				  MAX_SERDES_CHECKER_COLOR_B),
+		{ MAX9296A_CHKR_RPT_A, MAX_SERDES_CHECKER_SIZE },
+		{ MAX9296A_CHKR_RPT_B, MAX_SERDES_CHECKER_SIZE },
+		{ MAX9296A_CHKR_ALT, MAX_SERDES_CHECKER_SIZE },
+	};
+	struct max9296a_priv *priv = des_to_priv(des);
+
+	return regmap_multi_reg_write(priv->regmap, regs, ARRAY_SIZE(regs));
+}
+
 static int max9296a_init(struct max_des *des)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
 	int ret;
 
-	pr_err("max9296a_init 1\n");
-	/* Disable link auto-select. */
-	ret = regmap_clear_bits(priv->regmap, MAX9296A_CTRL0,
-				MAX9296A_CTRL0_AUTO_LINK);
-	if (ret)
-		return ret;
-	return 0;
+	if (priv->info->rlms_adjust_sequence) {
+		ret = regmap_multi_reg_write(priv->regmap,
+					     priv->info->rlms_adjust_sequence,
+					     priv->info->rlms_adjust_sequence_len);
+		if (ret)
+			return ret;
+	}
+
+	return max9296a_init_tpg(des);
 }
 
 static int max9296a_init_phy(struct max_des *des, struct max_des_phy *phy)
@@ -362,7 +394,6 @@ static int max9296a_init_phy(struct max_des *des, struct max_des_phy *phy)
 	unsigned int i;
 	int ret;
 
-	pr_err("max9296a_init_phy 1\n");
 	if (is_cphy && !priv->info->supports_cphy) {
 		dev_err(priv->dev, "CPHY not supported\n");
 		return -EINVAL;
@@ -471,8 +502,7 @@ static int max9296a_init_phy(struct max_des *des, struct max_des_phy *phy)
 	 * 5th bit for clock lane of PHY 1, the master PHY.
 	 */
 
-	val = 0;
-	for (i = 0; i < num_data_lanes; i++) {
+	for (i = 0, val = 0; i < num_data_lanes; i++) {
 		unsigned int map;
 
 		if (!phy->mipi.lane_polarities[i + 1])
@@ -488,7 +518,7 @@ static int max9296a_init_phy(struct max_des *des, struct max_des_phy *phy)
 		 */
 
 		if (priv->info->polarity_on_physical_lanes)
-			map = phy->mipi.data_lanes[i];
+			map = phy->mipi.data_lanes[i] - 1;
 		else
 			map = i;
 
@@ -513,7 +543,7 @@ static int max9296a_init_phy(struct max_des *des, struct max_des_phy *phy)
 		return ret;
 
 	/* Put DPLL block into reset. */
-	ret = regmap_clear_bits(priv->regmap, MAX9296A_DPLL_0(index),
+	ret = regmap_clear_bits(priv->regmap, MAX9296A_DPLL_0(hw_index),
 				MAX9296A_DPLL_0_CONFIG_SOFT_RST_N);
 	if (ret)
 		return ret;
@@ -533,7 +563,7 @@ static int max9296a_init_phy(struct max_des *des, struct max_des_phy *phy)
 		return ret;
 
 	/* Pull DPLL block out of reset. */
-	ret = regmap_set_bits(priv->regmap, MAX9296A_DPLL_0(index),
+	ret = regmap_set_bits(priv->regmap, MAX9296A_DPLL_0(hw_index),
 			      MAX9296A_DPLL_0_CONFIG_SOFT_RST_N);
 	if (ret)
 		return ret;
@@ -571,8 +601,7 @@ static int max9296a_set_phy_mode(struct max_des *des, struct max_des_phy *phy,
 				 struct max_des_phy_mode *mode)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
-	unsigned int index = phy->index;
-	unsigned int phy_id = index == 0 ? 1 : 2;
+	unsigned int phy_id = max9296a_phy_id(priv, phy);
 	int ret;
 
 	/* Set alternate memory map modes. */
@@ -594,16 +623,12 @@ static int max9296a_set_phy_mode(struct max_des *des, struct max_des_phy *phy,
 	if (ret)
 		return ret;
 
-	ret = regmap_assign_bits(priv->regmap, MAX9296A_MIPI_TX51(phy_id),
-				 MAX9296A_MIPI_TX51_ALT2_MEM_MAP_8,
-				 mode->alt2_mem_map8);
-	if (ret)
-		return ret;
-
-	return 0;
+	return regmap_assign_bits(priv->regmap, MAX9296A_MIPI_TX51(phy_id),
+				  MAX9296A_MIPI_TX51_ALT2_MEM_MAP_8,
+				  mode->alt2_mem_map8);
 }
 
-static int max9296a_set_phy_active(struct max_des *des, struct max_des_phy *phy,
+static int max9296a_set_phy_enable(struct max_des *des, struct max_des_phy *phy,
 				   bool enable)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
@@ -618,8 +643,9 @@ static int max9296a_set_pipe_remap(struct max_des *des,
 				   struct max_des_remap *remap)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
+	struct max_des_phy *phy = &des->phys[remap->phy];
+	unsigned int phy_id = max9296a_phy_id(priv, phy);
 	unsigned int index = max9296a_pipe_id(priv, pipe);
-	unsigned int phy_id = remap->phy == 0 ? 1 : 2;
 	int ret;
 
 	/* Set source Data Type and Virtual Channel. */
@@ -708,17 +734,29 @@ static int max96714_set_pipe_stream_id(struct max_des *des, struct max_des_pipe 
 				       unsigned int stream_id)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
-	unsigned int index = max9296a_pipe_id(priv, pipe);
+	unsigned int index = pipe->index;
 
 	return regmap_update_bits(priv->regmap, MAX9296A_VIDEO_PIPE_SEL,
-				  MAX9296A_VIDEO_PIPE_SEL_STREAM(index - 1),
-				  field_prep(MAX9296A_VIDEO_PIPE_SEL_STREAM(index - 1),
+				  MAX9296A_VIDEO_PIPE_SEL_STREAM(index),
+				  field_prep(MAX9296A_VIDEO_PIPE_SEL_STREAM(index),
 					     stream_id));
 }
 
-static int max96716_set_pipe_phy(struct max_des *des,
-				 struct max_des_pipe *pipe,
-				 struct max_des_phy *phy)
+static int max96716a_set_pipe_link(struct max_des *des, struct max_des_pipe *pipe,
+				   struct max_des_link *link)
+{
+	struct max9296a_priv *priv = des_to_priv(des);
+	unsigned int index = pipe->index;
+
+	return regmap_update_bits(priv->regmap, MAX9296A_VIDEO_PIPE_SEL,
+				  MAX9296A_VIDEO_PIPE_SEL_LINK(index),
+				  field_prep(MAX9296A_VIDEO_PIPE_SEL_LINK(index),
+					     link->index));
+}
+
+static int max96716a_set_pipe_tunnel_phy(struct max_des *des,
+					 struct max_des_pipe *pipe,
+					 struct max_des_phy *phy)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
 	unsigned int index = max9296a_pipe_id(priv, pipe);
@@ -780,72 +818,12 @@ static int max9296a_reset_link(struct max9296a_priv *priv, unsigned int index)
 	return regmap_set_bits(priv->regmap, reg, mask);
 }
 
-static int max9296a_init_link_rlms(struct max9296a_priv *priv,
-				   struct max_des_link *link)
-{
-	unsigned int index = link->index;
-	int ret;
-
-	/*
-	 * These settings are described as required on datasheet page 53
-	 * for MAX96714.
-	 */
-
-	ret = regmap_write(priv->regmap, MAX9296A_RLMS3E(index), 0xfd);
-	if (ret)
-		return ret;
-
-	ret = regmap_write(priv->regmap, MAX9296A_RLMS3F(index), 0x3d);
-	if (ret)
-		return ret;
-
-	ret = regmap_write(priv->regmap, MAX9296A_RLMS49(index), 0xf5);
-	if (ret)
-		return ret;
-
-	ret = regmap_write(priv->regmap, MAX9296A_RLMS7E(index), 0xa8);
-	if (ret)
-		return ret;
-
-	ret = regmap_write(priv->regmap, MAX9296A_RLMS7F(index), 0x68);
-	if (ret)
-		return ret;
-
-	ret = regmap_write(priv->regmap, MAX9296A_RLMSA3(index), 0x30);
-	if (ret)
-		return ret;
-
-	ret = regmap_write(priv->regmap, MAX9296A_RLMSA5(index), 0x70);
-	if (ret)
-		return ret;
-
-	ret = regmap_write(priv->regmap, MAX9296A_RLMSD8(index), 0x07);
-	if (ret)
-		return ret;
-
-	return max9296a_reset_link(priv, link->index);
-}
-
-static int max9296a_init_link(struct max_des *des, struct max_des_link *link)
-{
-	struct max9296a_priv *priv = des_to_priv(des);
-	int ret;
-
-	if (priv->info->adjust_rlms) {
-		ret = max9296a_init_link_rlms(priv, link);
-		if (ret)
-			return ret;
-	}
-
-	return 0;
-}
-
 static int max9296a_select_links(struct max_des *des, unsigned int mask)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
 	int ret;
 
-	if (priv->info->num_links == 1)
+	if (des->ops->num_links == 1)
 		return 0;
 
 	if (!mask) {
@@ -860,6 +838,7 @@ static int max9296a_select_links(struct max_des *des, unsigned int mask)
 		return ret;
 
 	ret = regmap_update_bits(priv->regmap, MAX9296A_CTRL0,
+				 MAX9296A_CTRL0_AUTO_LINK |
 				 MAX9296A_CTRL0_LINK_CFG |
 				 MAX9296A_CTRL0_RESET_ONESHOT,
 				 FIELD_PREP(MAX9296A_CTRL0_LINK_CFG, mask) |
@@ -878,41 +857,18 @@ static int max9296a_select_links(struct max_des *des, unsigned int mask)
 	return 0;
 }
 
-static int max96716_select_links(struct max_des *des, unsigned int mask)
-{
-	struct max9296a_priv *priv = des_to_priv(des);
-	unsigned int i;
-	int ret;
-
-	for (i = 0; i < des->ops->num_links; i++) {
-		bool dis = !(mask & BIT(i));
-		unsigned int reg, mask;
-
-		if (i == 0) {
-			reg = MAX9296A_REG1;
-			mask = MAX9296A_REG1_DIS_REM_CC_A;
-		} else {
-			reg = MAX9296A_REG3;
-			mask = MAX9296A_REG3_DIS_REM_CC_B;
-		}
-
-		ret = regmap_assign_bits(priv->regmap, reg, mask, dis);
-		if (ret)
-			return ret;
-	}
-
-	return 0;
-}
-
-static int max96792a_select_link_version(struct max_des *des,
-					 struct max_des_link *link,
-					 enum max_gmsl_version version)
+static int max9296a_set_link_version(struct max_des *des,
+				     struct max_des_link *link,
+				     enum max_serdes_gmsl_version version)
 {
 	struct max9296a_priv *priv = des_to_priv(des);
 	unsigned int index = link->index;
-	bool en = version == MAX_GMSL_3;
+	bool gmsl3_en = version == MAX_SERDES_GMSL_3_12GBPS;
 	unsigned int reg, mask, val;
 	int ret;
+
+	if (des->ops->needs_single_link_version)
+		index = 0;
 
 	if (index == 0) {
 		reg = MAX9296A_REG1;
@@ -922,41 +878,191 @@ static int max96792a_select_link_version(struct max_des *des,
 		mask = MAX9296A_REG4_RX_RATE_B;
 	}
 
-	val = en ? MAX9296A_REG1_RX_RATE_12Gbps
-		 : MAX9296A_REG1_RX_RATE_6Gbps;
-	ret = regmap_update_bits(priv->regmap, reg, mask, val);
+	if (version == MAX_SERDES_GMSL_3_12GBPS)
+		val = MAX9296A_REG1_RX_RATE_12GBPS;
+	else if (version == MAX_SERDES_GMSL_2_6GBPS)
+		val = MAX9296A_REG1_RX_RATE_6GBPS;
+	else
+		val = MAX9296A_REG1_RX_RATE_3GBPS;
+
+	ret = regmap_update_bits(priv->regmap, reg, mask, field_prep(mask, val));
 	if (ret)
 		return ret;
 
+	if (!(des->ops->versions & BIT(MAX_SERDES_GMSL_3_12GBPS)))
+		return 0;
+
 	ret = regmap_assign_bits(priv->regmap, MAX9296A_MIPI_TX0(index),
-				 MAX9296A_MIPI_TX0_RX_FEC_EN, en);
+				 MAX9296A_MIPI_TX0_RX_FEC_EN, gmsl3_en);
 	if (ret)
 		return ret;
 
 	ret = regmap_assign_bits(priv->regmap, MAX9296A_REG6,
-				 MAX9296A_REG6_GMSL2_X(index), !en);
+				 MAX9296A_REG6_GMSL2_X(index), !gmsl3_en);
 	if (ret)
 		return ret;
 
 	return regmap_assign_bits(priv->regmap, MAX9296A_REG4,
-				  MAX9296A_REG4_GMSL3_X(index), en);
+				  MAX9296A_REG4_GMSL3_X(index), gmsl3_en);
 }
 
-static const struct max_des_ops max9296a_ops = {
+static int max9296a_set_tpg_timings(struct max9296a_priv *priv,
+				    const struct max_serdes_tpg_timings *tm)
+{
+	const struct reg_sequence regs[] = {
+		REG_SEQUENCE_3(MAX9296A_VS_DLY_2, tm->vs_dly),
+		REG_SEQUENCE_3(MAX9296A_VS_HIGH_2, tm->vs_high),
+		REG_SEQUENCE_3(MAX9296A_VS_LOW_2, tm->vs_low),
+		REG_SEQUENCE_3(MAX9296A_V2H_2, tm->v2h),
+		REG_SEQUENCE_2(MAX9296A_HS_HIGH_1, tm->hs_high),
+		REG_SEQUENCE_2(MAX9296A_HS_LOW_1, tm->hs_low),
+		REG_SEQUENCE_2(MAX9296A_HS_CNT_1, tm->hs_cnt),
+		REG_SEQUENCE_3(MAX9296A_V2D_2, tm->v2d),
+		REG_SEQUENCE_2(MAX9296A_DE_HIGH_1, tm->de_high),
+		REG_SEQUENCE_2(MAX9296A_DE_LOW_1, tm->de_low),
+		REG_SEQUENCE_2(MAX9296A_DE_CNT_1, tm->de_cnt),
+	};
+	int ret;
+
+	ret = regmap_multi_reg_write(priv->regmap, regs, ARRAY_SIZE(regs));
+	if (ret)
+		return ret;
+
+	return regmap_write(priv->regmap, MAX9296A_PATGEN_0,
+			    FIELD_PREP(MAX9296A_PATGEN_0_VTG_MODE,
+				       MAX9296A_PATGEN_0_VTG_MODE_FREE_RUNNING) |
+			    FIELD_PREP(MAX9296A_PATGEN_0_DE_INV, tm->de_inv) |
+			    FIELD_PREP(MAX9296A_PATGEN_0_HS_INV, tm->hs_inv) |
+			    FIELD_PREP(MAX9296A_PATGEN_0_VS_INV, tm->vs_inv) |
+			    FIELD_PREP(MAX9296A_PATGEN_0_GEN_DE, tm->gen_de) |
+			    FIELD_PREP(MAX9296A_PATGEN_0_GEN_HS, tm->gen_hs) |
+			    FIELD_PREP(MAX9296A_PATGEN_0_GEN_VS, tm->gen_vs));
+}
+
+static int max9296a_set_tpg_clk(struct max9296a_priv *priv, u32 clock)
+{
+	bool patgen_clk_src = 0;
+	u8 pin_drv_en;
+	int ret;
+
+	switch (clock) {
+	case 25000000:
+		pin_drv_en = MAX9296A_IO_CHK0_PIN_DRV_EN_0_25MHZ;
+		break;
+	case 75000000:
+		pin_drv_en = MAX9296A_IO_CHK0_PIN_DRV_EN_0_75MHZ;
+		break;
+	case 150000000:
+		pin_drv_en = MAX9296A_IO_CHK0_PIN_DRV_EN_0_USE_PIPE;
+		patgen_clk_src = MAX9296A_VPRBS_PATGEN_CLK_SRC_150MHZ;
+		break;
+	case 600000000:
+		pin_drv_en = MAX9296A_IO_CHK0_PIN_DRV_EN_0_USE_PIPE;
+		patgen_clk_src = MAX9296A_VPRBS_PATGEN_CLK_SRC_600MHZ;
+		break;
+	case 0:
+		return 0;
+	default:
+		return -EINVAL;
+	}
+
+	/*
+	 * TPG data is always injected on link 0, which is always routed to
+	 * pipe 0.
+	 */
+	ret = regmap_update_bits(priv->regmap, MAX9296A_VPRBS(0),
+				 MAX9296A_VPRBS_PATGEN_CLK_SRC,
+				 FIELD_PREP(MAX9296A_VPRBS_PATGEN_CLK_SRC,
+					    patgen_clk_src));
+	if (ret)
+		return ret;
+
+	return regmap_update_bits(priv->regmap, MAX9296A_IO_CHK0,
+				  MAX9296A_IO_CHK0_PIN_DRV_EN_0,
+				  FIELD_PREP(MAX9296A_IO_CHK0_PIN_DRV_EN_0,
+					     pin_drv_en));
+}
+
+static int max9296a_set_tpg_mode(struct max9296a_priv *priv, bool enable)
+{
+	unsigned int patgen_mode;
+
+	switch (priv->des.tpg_pattern) {
+	case MAX_SERDES_TPG_PATTERN_GRADIENT:
+		patgen_mode = MAX9296A_PATGEN_1_PATGEN_MODE_GRADIENT;
+		break;
+	case MAX_SERDES_TPG_PATTERN_CHECKERBOARD:
+		patgen_mode = MAX9296A_PATGEN_1_PATGEN_MODE_CHECKER;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return regmap_update_bits(priv->regmap, MAX9296A_PATGEN_1,
+				  MAX9296A_PATGEN_1_PATGEN_MODE,
+				  FIELD_PREP(MAX9296A_PATGEN_1_PATGEN_MODE,
+					     enable ? patgen_mode
+						    : MAX9296A_PATGEN_1_PATGEN_MODE_DISABLED));
+}
+
+static int max9296a_set_tpg(struct max_des *des,
+			    const struct max_serdes_tpg_entry *entry)
+{
+	struct max9296a_priv *priv = des_to_priv(des);
+	struct max_serdes_tpg_timings timings = { 0 };
+	int ret;
+
+	ret = max_serdes_get_tpg_timings(entry, &timings);
+	if (ret)
+		return ret;
+
+	ret = max9296a_set_tpg_timings(priv, &timings);
+	if (ret)
+		return ret;
+
+	ret = max9296a_set_tpg_clk(priv, timings.clock);
+	if (ret)
+		return ret;
+
+	ret = max9296a_set_tpg_mode(priv, entry);
+	if (ret)
+		return ret;
+
+	return regmap_assign_bits(priv->regmap, MAX9296A_MIPI_PHY0,
+				  MAX9296A_MIPI_PHY0_FORCE_CSI_OUT_EN, !!entry);
+}
+
+static const struct max_serdes_tpg_entry max9296a_tpg_entries[] = {
+	MAX_TPG_ENTRY_640X480P60_RGB888,
+	MAX_TPG_ENTRY_1920X1080P30_RGB888,
+	MAX_TPG_ENTRY_1920X1080P60_RGB888,
+};
+
+static const struct max_des_ops max9296a_common_ops = {
 	.num_remaps_per_pipe = 16,
+	.tpg_entries = {
+		.num_entries = ARRAY_SIZE(max9296a_tpg_entries),
+		.entries = max9296a_tpg_entries,
+	},
+	.tpg_patterns = BIT(MAX_SERDES_TPG_PATTERN_CHECKERBOARD) |
+			BIT(MAX_SERDES_TPG_PATTERN_GRADIENT),
+#ifdef CONFIG_VIDEO_ADV_DEBUG
 	.reg_read = max9296a_reg_read,
 	.reg_write = max9296a_reg_write,
+#endif
 	.log_pipe_status = max9626a_log_pipe_status,
 	.log_phy_status = max9296a_log_phy_status,
 	.set_enable = max9296a_set_enable,
 	.init = max9296a_init,
 	.init_phy = max9296a_init_phy,
 	.set_phy_mode = max9296a_set_phy_mode,
-	.set_phy_active = max9296a_set_phy_active,
+	.set_phy_enable = max9296a_set_phy_enable,
 	.set_pipe_remap = max9296a_set_pipe_remap,
 	.set_pipe_remaps_enable = max9296a_set_pipe_remaps_enable,
 	.set_pipe_mode = max9296a_set_pipe_mode,
-	.init_link = max9296a_init_link,
+	.set_tpg = max9296a_set_tpg,
+	.select_links = max9296a_select_links,
+	.set_link_version = max9296a_set_link_version,
 };
 
 static int max9296a_probe(struct i2c_client *client)
@@ -967,8 +1073,6 @@ static int max9296a_probe(struct i2c_client *client)
 	struct max_des_ops *ops;
 	int ret;
 
-	pr_err("max9296a_probe adaptor %x addr %x\n", client->adapter->nr,
-	       client->addr);
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
@@ -982,8 +1086,6 @@ static int max9296a_probe(struct i2c_client *client)
 		dev_err(dev, "Failed to get match data\n");
 		return -ENODEV;
 	}
-	pr_err("max9296a_chip_info max_register: %x\n",
-	       priv->info->max_register);
 
 	priv->dev = dev;
 	priv->client = client;
@@ -1008,29 +1110,29 @@ static int max9296a_probe(struct i2c_client *client)
 		usleep_range(4000, 5000);
 	}
 #endif
-	dev_err(dev, "upstream max9296a probe\n");
-	*ops = max9296a_ops;
+	*ops = max9296a_common_ops;
 
-	ops->versions = priv->info->versions;
-	ops->fix_tx_ids = priv->info->fix_tx_ids;
-	ops->num_phys = priv->info->num_phys;
-	ops->num_pipes = priv->info->num_pipes;
-	ops->num_links = priv->info->num_links;
-	ops->phys_configs = priv->info->phys_configs;
-	ops->set_pipe_enable = priv->info->set_pipe_enable;
-	ops->set_pipe_stream_id = priv->info->set_pipe_stream_id;
-	ops->set_pipe_phy = priv->info->set_pipe_phy;
-	ops->set_pipe_tunnel_enable = priv->info->set_pipe_tunnel_enable;
-	ops->select_links = priv->info->select_links;
-	ops->select_link_version = priv->info->select_link_version;
-	ops->select_resets_link = priv->info->select_resets_link;
+	ops->versions = priv->info->ops->versions;
+	ops->modes = priv->info->ops->modes;
+	ops->needs_single_link_version = priv->info->ops->needs_single_link_version;
+	ops->needs_unique_stream_id = priv->info->ops->needs_unique_stream_id;
+	ops->fix_tx_ids = priv->info->ops->fix_tx_ids;
+	ops->num_phys = priv->info->ops->num_phys;
+	ops->num_pipes = priv->info->ops->num_pipes;
+	ops->num_links = priv->info->ops->num_links;
+	ops->phys_configs = priv->info->ops->phys_configs;
+	ops->set_pipe_enable = priv->info->ops->set_pipe_enable;
+	ops->set_pipe_stream_id = priv->info->ops->set_pipe_stream_id;
+	ops->set_pipe_tunnel_phy = priv->info->ops->set_pipe_tunnel_phy;
+	ops->set_pipe_tunnel_enable = priv->info->ops->set_pipe_tunnel_enable;
+	ops->use_atr = priv->info->ops->use_atr;
+	ops->tpg_mode = priv->info->ops->tpg_mode;
 	priv->des.ops = ops;
 
-#if 1
 	ret = max9296a_reset(priv);
 	if (ret)
 		return ret;
-#endif
+
 	return max_des_probe(client, &priv->des);
 }
 
@@ -1039,49 +1141,50 @@ static void max9296a_remove(struct i2c_client *client)
 	struct max9296a_priv *priv = i2c_get_clientdata(client);
 
 	max_des_remove(&priv->des);
-#if 0
+
 	gpiod_set_value_cansleep(priv->gpiod_pwdn, 1);
-#endif
 }
 
-static const struct max_phys_config max9296a_phys_configs[] = {
+static const struct max_serdes_phys_config max9296a_phys_configs[] = {
 	{ { 4, 4 } },
 };
 
-static const struct max_phys_config max96714_phys_configs[] = {
+static const struct max_serdes_phys_config max96714_phys_configs[] = {
 	{ { 4 } },
 };
 
-static const struct max9296a_chip_info max9296a_info = {
-	.max_register = 0x1f00,
+static const struct max_des_ops max9296a_ops = {
+	.versions = BIT(MAX_SERDES_GMSL_2_3GBPS) |
+		    BIT(MAX_SERDES_GMSL_2_6GBPS),
+	.modes = BIT(MAX_SERDES_GMSL_PIXEL_MODE),
 	.set_pipe_stream_id = max9296a_set_pipe_stream_id,
 	.set_pipe_enable = max9296a_set_pipe_enable,
-	.select_links = max9296a_select_links,
-#if 1
-	.select_resets_link = true,
-#else
-	.select_resets_link = false,
-#endif
+	.needs_single_link_version = true,
+	.needs_unique_stream_id = true,
 	.phys_configs = {
 		.num_configs = ARRAY_SIZE(max9296a_phys_configs),
 		.configs = max9296a_phys_configs,
 	},
-#if 0
-	.phy0_lanes_0_1_on_second_phy = true,
-#else
-	.phy0_lanes_0_1_on_second_phy = false,
-	.supports_cphy = false,
-#endif
 	.fix_tx_ids = true,
 	.num_pipes = 4,
-	.pipe_hw_ids = { 0, 1, 2, 3 },
 	.num_phys = 2,
-	.phy_hw_ids = { 1, 2 },
 	.num_links = 2,
+	.use_atr = true,
 };
 
-static const struct max9296a_chip_info max96714_info = {
-	.max_register = 0x5011,
+static const struct max9296a_chip_info max9296a_info = {
+	.ops = &max9296a_ops,
+	.max_register = 0x1f00,
+	.phy0_lanes_0_1_on_second_phy = true,
+	.pipe_hw_ids = { 0, 1, 2, 3 },
+	.phy_hw_ids = { 1, 2 },
+};
+
+static const struct max_des_ops max96714_ops = {
+	.versions = BIT(MAX_SERDES_GMSL_2_3GBPS) |
+		    BIT(MAX_SERDES_GMSL_2_6GBPS),
+	.modes = BIT(MAX_SERDES_GMSL_PIXEL_MODE) |
+		 BIT(MAX_SERDES_GMSL_TUNNEL_MODE),
 	.set_pipe_stream_id = max96714_set_pipe_stream_id,
 	.set_pipe_enable = max96714_set_pipe_enable,
 	.set_pipe_tunnel_enable = max96714_set_pipe_tunnel_enable,
@@ -1089,75 +1192,142 @@ static const struct max9296a_chip_info max96714_info = {
 		.num_configs = ARRAY_SIZE(max96714_phys_configs),
 		.configs = max96714_phys_configs,
 	},
-	.polarity_on_physical_lanes = true,
-	.supports_phy_log = true,
-	.adjust_rlms = true,
+	.tpg_mode = MAX_SERDES_GMSL_PIXEL_MODE,
 	.num_pipes = 1,
-	.pipe_hw_ids = { 1 },
 	.num_phys = 1,
-	.phy_hw_ids = { 1 },
 	.num_links = 1,
 };
 
-static const struct max9296a_chip_info max96716a_info = {
-	.max_register = 0x52d6,
+/*
+ * These register writes are described as required in MAX96714 datasheet
+ * Page 53, Section Register Map, to optimize link performance in 6Gbps
+ * and 3Gbps links for all cable lengths.
+ */
+static const struct reg_sequence max96714_rlms_reg_sequence[] = {
+	{ MAX9296A_RLMS3E(0), 0xfd },
+	{ MAX9296A_RLMS3F(0), 0x3d },
+	{ MAX9296A_RLMS49(0), 0xf5 },
+	{ MAX9296A_RLMS7E(0), 0xa8 },
+	{ MAX9296A_RLMS7F(0), 0x68 },
+	{ MAX9296A_RLMSA3(0), 0x30 },
+	{ MAX9296A_RLMSA5(0), 0x70 },
+	{ MAX9296A_RLMSD8(0), 0x07 },
+};
+
+static const struct max9296a_chip_info max96714_info = {
+	.ops = &max96714_ops,
+	.max_register = 0x5011,
+	.polarity_on_physical_lanes = true,
+	.supports_phy_log = true,
+	.rlms_adjust_sequence = max96714_rlms_reg_sequence,
+	.rlms_adjust_sequence_len = ARRAY_SIZE(max96714_rlms_reg_sequence),
+	.pipe_hw_ids = { 1 },
+	.phy_hw_ids = { 1 },
+};
+
+static const struct max_des_ops max96714f_ops = {
+	.versions = BIT(MAX_SERDES_GMSL_2_3GBPS),
+	.modes = BIT(MAX_SERDES_GMSL_PIXEL_MODE) |
+		 BIT(MAX_SERDES_GMSL_TUNNEL_MODE),
 	.set_pipe_stream_id = max96714_set_pipe_stream_id,
 	.set_pipe_enable = max96714_set_pipe_enable,
-	.set_pipe_phy = max96716_set_pipe_phy,
 	.set_pipe_tunnel_enable = max96714_set_pipe_tunnel_enable,
-	.select_links = max96716_select_links,
+	.phys_configs = {
+		.num_configs = ARRAY_SIZE(max96714_phys_configs),
+		.configs = max96714_phys_configs,
+	},
+	.tpg_mode = MAX_SERDES_GMSL_PIXEL_MODE,
+	.num_pipes = 1,
+	.num_phys = 1,
+	.num_links = 1,
+};
+
+static const struct max9296a_chip_info max96714f_info = {
+	.ops = &max96714f_ops,
+	.max_register = 0x5011,
+	.polarity_on_physical_lanes = true,
+	.supports_phy_log = true,
+	.rlms_adjust_sequence = max96714_rlms_reg_sequence,
+	.rlms_adjust_sequence_len = ARRAY_SIZE(max96714_rlms_reg_sequence),
+	.pipe_hw_ids = { 1 },
+	.phy_hw_ids = { 1 },
+};
+
+static const struct max_des_ops max96716a_ops = {
+	.versions = BIT(MAX_SERDES_GMSL_2_3GBPS) |
+		    BIT(MAX_SERDES_GMSL_2_6GBPS),
+	.modes = BIT(MAX_SERDES_GMSL_PIXEL_MODE) |
+		 BIT(MAX_SERDES_GMSL_TUNNEL_MODE),
+	.set_pipe_stream_id = max96714_set_pipe_stream_id,
+	.set_pipe_link = max96716a_set_pipe_link,
+	.set_pipe_enable = max96714_set_pipe_enable,
+	.set_pipe_tunnel_phy = max96716a_set_pipe_tunnel_phy,
+	.set_pipe_tunnel_enable = max96714_set_pipe_tunnel_enable,
+	.use_atr = true,
 	.phys_configs = {
 		.num_configs = ARRAY_SIZE(max9296a_phys_configs),
 		.configs = max9296a_phys_configs,
 	},
+	.tpg_mode = MAX_SERDES_GMSL_PIXEL_MODE,
+	.num_pipes = 2,
+	.num_phys = 2,
+	.num_links = 2,
+};
+
+static const struct max9296a_chip_info max96716a_info = {
+	.ops = &max96716a_ops,
+	.max_register = 0x52d6,
 	.has_per_link_reset = true,
 	.phy0_lanes_0_1_on_second_phy = true,
 	.supports_cphy = true,
 	.supports_phy_log = true,
-	.num_pipes = 2,
 	.pipe_hw_ids = { 1, 2 },
-	.num_phys = 2,
 	.phy_hw_ids = { 1, 2 },
+};
+
+static const struct max_des_ops max96792a_ops = {
+	.versions = BIT(MAX_SERDES_GMSL_2_3GBPS) |
+		    BIT(MAX_SERDES_GMSL_2_6GBPS) |
+		    BIT(MAX_SERDES_GMSL_3_12GBPS),
+	.modes = BIT(MAX_SERDES_GMSL_PIXEL_MODE) |
+		 BIT(MAX_SERDES_GMSL_TUNNEL_MODE),
+	.set_pipe_stream_id = max96714_set_pipe_stream_id,
+	.set_pipe_enable = max96714_set_pipe_enable,
+	.set_pipe_tunnel_phy = max96716a_set_pipe_tunnel_phy,
+	.set_pipe_tunnel_enable = max96714_set_pipe_tunnel_enable,
+	.use_atr = true,
+	.phys_configs = {
+		.num_configs = ARRAY_SIZE(max9296a_phys_configs),
+		.configs = max9296a_phys_configs,
+	},
+	.tpg_mode = MAX_SERDES_GMSL_PIXEL_MODE,
+	.num_pipes = 2,
+	.num_phys = 2,
 	.num_links = 2,
 };
 
 static const struct max9296a_chip_info max96792a_info = {
+	.ops = &max96792a_ops,
 	.max_register = 0x52d6,
-	.versions = BIT(MAX_GMSL_2) | BIT(MAX_GMSL_3),
-	.set_pipe_stream_id = max96714_set_pipe_stream_id,
-	.set_pipe_phy = max96716_set_pipe_phy,
-	.set_pipe_enable = max96714_set_pipe_enable,
-	.set_pipe_tunnel_enable = max96714_set_pipe_tunnel_enable,
-	.select_links = max9296a_select_links,
-	.select_link_version = max96792a_select_link_version,
-	.select_resets_link = true,
-	.phys_configs = {
-		.num_configs = ARRAY_SIZE(max9296a_phys_configs),
-		.configs = max9296a_phys_configs,
-	},
 	.has_per_link_reset = true,
 	.phy0_lanes_0_1_on_second_phy = true,
 	.supports_cphy = true,
 	.supports_phy_log = true,
-	.num_pipes = 2,
 	.pipe_hw_ids = { 1, 2 },
-	.num_phys = 2,
 	.phy_hw_ids = { 1, 2 },
-	.num_links = 2,
 };
 
-#ifdef CONFIG_ACPI
 static const struct acpi_device_id max9296a_acpi_ids[] = {
-	{ "INTC1137", .driver_data = (kernel_ulong_t)&max9296a_info},
+	{ "INTC1137", (kernel_ulong_t)&max9296a_info },
 	{}
 };
 MODULE_DEVICE_TABLE(acpi, max9296a_acpi_ids);
-#endif
 
 static const struct of_device_id max9296a_of_table[] = {
 	{ .compatible = "maxim,max9296a", .data = &max9296a_info },
 	{ .compatible = "maxim,max96714", .data = &max96714_info },
-	{ .compatible = "maxim,max96714f", .data = &max96714_info },
+	{ .compatible = "maxim,max96714f", .data = &max96714f_info },
+	{ .compatible = "maxim,max96714r", .data = &max96714f_info },
 	{ .compatible = "maxim,max96716a", .data = &max96716a_info },
 	{ .compatible = "maxim,max96792a", .data = &max96792a_info },
 	{ },
@@ -1167,7 +1337,7 @@ MODULE_DEVICE_TABLE(of, max9296a_of_table);
 static struct i2c_driver max9296a_i2c_driver = {
 	.driver	= {
 		.name = "max9296a",
-		.of_match_table	= of_match_ptr(max9296a_of_table),
+		.of_match_table	= max9296a_of_table,
 		.acpi_match_table = ACPI_PTR(max9296a_acpi_ids),
 	},
 	.probe = max9296a_probe,
@@ -1176,7 +1346,7 @@ static struct i2c_driver max9296a_i2c_driver = {
 
 module_i2c_driver(max9296a_i2c_driver);
 
+MODULE_IMPORT_NS(MAX_SERDES);
 MODULE_DESCRIPTION("Maxim MAX9296A Quad GMSL2 Deserializer Driver");
 MODULE_AUTHOR("Cosmin Tanislav <cosmin.tanislav@analog.com>");
 MODULE_LICENSE("GPL");
-

@@ -5,6 +5,7 @@
  * Copyright (C) 2025 Analog Devices Inc.
  */
 
+#include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/gpio/driver.h>
@@ -23,7 +24,7 @@
 
 #define MAX96717_REG3				0x3
 #define MAX96717_REG3_RCLKSEL			GENMASK(1, 0)
-#define MAX96717_REG3_RCLKSEL_REFERENCE_PLL	0b11
+#define MAX96717_REG3_RCLK_ALT			BIT(2)
 
 #define MAX96717_REG6				0x6
 #define MAX96717_REG6_RCLKEN			BIT(5)
@@ -46,6 +47,48 @@
 #define MAX96717_VIDEO_TX2(p)			(0x102 + (p) * 0x8)
 #define MAX96717_VIDEO_TX2_PCLKDET		BIT(7)
 #define MAX96717_VIDEO_TX2_DRIFT_DET_EN		BIT(1)
+
+#define MAX96717_VTX0(p)			(0x1c8 + (p) * 0x43)
+#define MAX96717_VTX0_VTG_MODE			GENMASK(1, 0)
+#define MAX96717_VTX0_VTG_MODE_FREE_RUNNING	0b11
+#define MAX96717_VTX0_DE_INV			BIT(2)
+#define MAX96717_VTX0_HS_INV			BIT(3)
+#define MAX96717_VTX0_VS_INV			BIT(4)
+#define MAX96717_VTX0_GEN_DE			BIT(5)
+#define MAX96717_VTX0_GEN_HS			BIT(6)
+#define MAX96717_VTX0_GEN_VS			BIT(7)
+
+#define MAX96717_VTX1(p)			(0x1c9 + (p) * 0x43)
+#define MAX96717_VTX1_PATGEN_CLK_SRC		GENMASK(3, 1)
+#define MAX96717_VTX1_PATGEN_CLK_SRC_25MHZ	0b100
+#define MAX96717_VTX1_PATGEN_CLK_SRC_75MHZ	0b101
+#define MAX96717_VTX1_PATGEN_CLK_SRC_150MHZ	0b110
+#define MAX96717_VTX1_PATGEN_CLK_SRC_375MHZ	0b111
+
+#define MAX96717_VTX2_VS_DLY_2(p)		(0x1ca + (p) * 0x43)
+#define MAX96717_VTX5_VS_HIGH_2(p)		(0x1cd + (p) * 0x43)
+#define MAX96717_VTX8_VS_LOW_2(p)		(0x1d0 + (p) * 0x43)
+#define MAX96717_VTX11_V2H_2(p)			(0x1d3 + (p) * 0x43)
+#define MAX96717_VTX14_HS_HIGH_1(p)		(0x1d6 + (p) * 0x43)
+#define MAX96717_VTX16_HS_LOW_1(p)		(0x1d8 + (p) * 0x43)
+#define MAX96717_VTX18_HS_CNT_1(p)		(0x1da + (p) * 0x43)
+#define MAX96717_VTX20_V2D_2(p)			(0x1dc + (p) * 0x43)
+#define MAX96717_VTX23_DE_HIGH_1(p)		(0x1df + (p) * 0x43)
+#define MAX96717_VTX25_DE_LOW_1(p)		(0x1e1 + (p) * 0x43)
+#define MAX96717_VTX27_DE_CNT_1(p)		(0x1e3 + (p) * 0x43)
+#define MAX96717_VTX29(p)			(0x1e5 + (p) * 0x43)
+
+#define MAX96717_VTX29_PATGEN_MODE		GENMASK(1, 0)
+#define MAX96717_VTX29_PATGEN_MODE_DISABLED	0b00
+#define MAX96717_VTX29_PATGEN_MODE_CHECKER	0b01
+#define MAX96717_VTX29_PATGEN_MODE_GRADIENT	0b10
+
+#define MAX96717_VTX30_GRAD_INCR(p)		(0x1e6 + (p) * 0x43)
+#define MAX96717_VTX31_CHKR_A_L(p)		(0x1e7 + (p) * 0x43)
+#define MAX96717_VTX34_CHKR_B_L(p)		(0x1ea + (p) * 0x43)
+#define MAX96717_VTX37_CHKR_RPT_A(p)		(0x1ed + (p) * 0x43)
+#define MAX96717_VTX38_CHKR_RPT_B(p)		(0x1ee + (p) * 0x43)
+#define MAX96717_VTX39_CHKR_ALT(p)		(0x1ef + (p) * 0x43)
 
 #define MAX96717_GPIO_A(x)			(0x2be + (x) * 0x3)
 #define MAX96717_GPIO_A_GPIO_OUT_DIS		BIT(0)
@@ -131,12 +174,6 @@
 #define MAX96717_REF_VTG0_REFGEN_PREDEF_FREQ_ALT\
 						BIT(3)
 #define MAX96717_REF_VTG0_REFGEN_PREDEF_FREQ	GENMASK(5, 4)
-#define MAX96717_REF_VTG0_REFGEN_PREDEF_EN	BIT(6)
-
-#define MAX96717_REF_VTG1			0x3f1
-#define MAX96717_REF_VTG1_PCLKEN		BIT(0)
-#define MAX96717_REF_VTG1_PCLK_GPIO		GENMASK(5, 1)
-#define MAX96717_REF_VTG1_RCLKEN_Y		BIT(7)
 
 #define MAX96717_PIO_SLEW_0			0x56f
 #define MAX96717_PIO_SLEW_0_PIO00_SLEW		GENMASK(1, 0)
@@ -162,11 +199,10 @@
 #define MAX96717_PINCTRL_NAME			MAX96717_NAME "-pinctrl"
 #define MAX96717_GPIOCHIP_NAME			MAX96717_NAME "-gpiochip"
 #define MAX96717_GPIO_NUM			11
+#define MAX96717_RCLK_ALT_MFP			2
+#define MAX96717_RCLK_MFP			4
 #define MAX96717_PIPES_NUM			4
 #define MAX96717_PHYS_NUM			2
-
-#define field_get(mask, val) (((val) & (mask)) >> __ffs(mask))
-#define field_prep(mask, val) (((val) << __ffs(mask)) & (mask))
 
 struct max96717_priv {
 	struct max_ser ser;
@@ -185,9 +221,9 @@ struct max96717_priv {
 
 struct max96717_chip_info {
 	bool supports_3_data_lanes;
-	bool supports_tunnel_mode;
 	bool supports_noncontinuous_clock;
 	bool supports_pkt_cnt;
+	unsigned int modes;
 	unsigned int num_pipes;
 	unsigned int num_dts_per_pipe;
 	unsigned int pipe_hw_ids[MAX96717_PIPES_NUM];
@@ -209,8 +245,6 @@ static const struct regmap_config max96717_i2c_regmap = {
 	.max_register = 0x1f00,
 };
 
-#define MAX96717_REG13				0xD
-
 static int max96717_wait_for_device(struct max96717_priv *priv)
 {
 	unsigned int i;
@@ -218,12 +252,6 @@ static int max96717_wait_for_device(struct max96717_priv *priv)
 
 	for (i = 0; i < 10; i++) {
 		unsigned int val;
-
-		ret = regmap_read(priv->regmap, MAX96717_REG13, &val);
-		if( val == 0x91 )
-			pr_err("MAX9295A dev id:%X\n", val);
-		else
-			pr_err("non max9295 dev id:%X\n", val);
 
 		ret = regmap_read(priv->regmap, MAX96717_REG0, &val);
 		if (!ret && val)
@@ -291,8 +319,7 @@ static const struct pingroup max96717_ctrl_groups[] = {
 
 MAX96717_FUNC_GROUPS(gpio, "mfp0", "mfp1", "mfp2", "mfp3", "mfp4", "mfp5",
 		     "mfp6", "mfp7", "mfp8", "mfp9", "mfp10");
-MAX96717_FUNC_GROUPS(rclkout, "mfp0", "mfp1", "mfp2", "mfp3", "mfp4",
-		     "mfp7", "mfp8");
+MAX96717_FUNC_GROUPS(rclkout, "mfp2", "mfp4");
 
 enum max96717_func {
 	max96717_func_gpio,
@@ -310,22 +337,18 @@ static const struct pinfunction max96717_functions[] = {
 };
 
 #define MAX96717_PINCTRL_X(x)			(PIN_CONFIG_END + (x))
-#define MAX96717_PINCTRL_PULL_STRENGTH_HIGH	MAX96717_PINCTRL_X(1)
-#define MAX96717_PINCTRL_JITTER_COMPENSATION_EN	MAX96717_PINCTRL_X(2)
-#define MAX96717_PINCTRL_GMSL_TX_EN		MAX96717_PINCTRL_X(3)
-#define MAX96717_PINCTRL_GMSL_RX_EN		MAX96717_PINCTRL_X(4)
-#define MAX96717_PINCTRL_GMSL_TX_ID		MAX96717_PINCTRL_X(5)
-#define MAX96717_PINCTRL_GMSL_RX_ID		MAX96717_PINCTRL_X(6)
-#define MAX96717_PINCTRL_RCLKOUT_CLK		MAX96717_PINCTRL_X(7)
-#define MAX96717_PINCTRL_INPUT_VALUE		MAX96717_PINCTRL_X(8)
+#define MAX96717_PINCTRL_JITTER_COMPENSATION_EN	MAX96717_PINCTRL_X(1)
+#define MAX96717_PINCTRL_TX_ID			MAX96717_PINCTRL_X(2)
+#define MAX96717_PINCTRL_RX_ID			MAX96717_PINCTRL_X(3)
+#define MAX96717_PINCTRL_PULL_STRENGTH_HIGH	MAX96717_PINCTRL_X(4)
+#define MAX96717_PINCTRL_INPUT_VALUE		MAX96717_PINCTRL_X(5)
+#define MAX96717_PINCTRL_TX_EN			MAX96717_PINCTRL_X(6)
+#define MAX96717_PINCTRL_RX_EN			MAX96717_PINCTRL_X(7)
 
 static const struct pinconf_generic_params max96717_cfg_params[] = {
 	{ "maxim,jitter-compensation", MAX96717_PINCTRL_JITTER_COMPENSATION_EN, 0 },
-	{ "maxim,gmsl-tx", MAX96717_PINCTRL_GMSL_TX_EN, 0 },
-	{ "maxim,gmsl-rx", MAX96717_PINCTRL_GMSL_RX_EN, 0 },
-	{ "maxim,gmsl-tx-id", MAX96717_PINCTRL_GMSL_TX_ID, 0 },
-	{ "maxim,gmsl-rx-id", MAX96717_PINCTRL_GMSL_RX_ID, 0 },
-	{ "maxim,rclkout-clock", MAX96717_PINCTRL_RCLKOUT_CLK, 0 },
+	{ "maxim,tx-id", MAX96717_PINCTRL_TX_ID, 0 },
+	{ "maxim,rx-id", MAX96717_PINCTRL_RX_ID, 0 },
 };
 
 static int max96717_ctrl_get_groups_count(struct pinctrl_dev *pctldev)
@@ -365,11 +388,11 @@ static int max96717_get_pin_config_reg(unsigned int offset, u32 param,
 		*mask = MAX96717_GPIO_A_GPIO_OUT_DIS;
 		*val = 0b1;
 		return 0;
-	case MAX96717_PINCTRL_GMSL_TX_EN:
+	case MAX96717_PINCTRL_TX_EN:
 		*mask = MAX96717_GPIO_A_GPIO_TX_EN;
 		*val = 0b1;
 		return 0;
-	case MAX96717_PINCTRL_GMSL_RX_EN:
+	case MAX96717_PINCTRL_RX_EN:
 		*mask = MAX96717_GPIO_A_GPIO_RX_EN;
 		*val = 0b1;
 		return 0;
@@ -394,7 +417,7 @@ static int max96717_get_pin_config_reg(unsigned int offset, u32 param,
 	*reg = MAX96717_GPIO_B(offset);
 
 	switch (param) {
-	case MAX96717_PINCTRL_GMSL_TX_ID:
+	case MAX96717_PINCTRL_TX_ID:
 		*mask = MAX96717_GPIO_B_GPIO_TX_ID;
 		return 0;
 	case PIN_CONFIG_DRIVE_OPEN_DRAIN:
@@ -447,16 +470,9 @@ static int max96717_get_pin_config_reg(unsigned int offset, u32 param,
 			return -EINVAL;
 		}
 		return 0;
-	case MAX96717_PINCTRL_GMSL_RX_ID:
+	case MAX96717_PINCTRL_RX_ID:
 		*reg = MAX96717_GPIO_C(offset);
 		*mask = MAX96717_GPIO_C_GPIO_RX_ID;
-		return 0;
-	case MAX96717_PINCTRL_RCLKOUT_CLK:
-		if (offset != 2 && offset != 4)
-			return -EINVAL;
-
-		*reg = MAX96717_REG3;
-		*mask = MAX96717_REG3_RCLKSEL;
 		return 0;
 	default:
 		return -ENOTSUPP;
@@ -483,8 +499,8 @@ static int max96717_conf_pin_config_get(struct pinctrl_dev *pctldev,
 	case PIN_CONFIG_BIAS_PULL_DOWN:
 	case PIN_CONFIG_BIAS_PULL_UP:
 	case MAX96717_PINCTRL_JITTER_COMPENSATION_EN:
-	case MAX96717_PINCTRL_GMSL_TX_EN:
-	case MAX96717_PINCTRL_GMSL_RX_EN:
+	case MAX96717_PINCTRL_TX_EN:
+	case MAX96717_PINCTRL_RX_EN:
 	case PIN_CONFIG_OUTPUT_ENABLE:
 	case PIN_CONFIG_INPUT_ENABLE:
 		ret = regmap_read(priv->regmap, reg, &val);
@@ -505,9 +521,8 @@ static int max96717_conf_pin_config_get(struct pinctrl_dev *pctldev,
 
 		val = field_get(mask, val) == en_val;
 		break;
-	case MAX96717_PINCTRL_GMSL_TX_ID:
-	case MAX96717_PINCTRL_GMSL_RX_ID:
-	case MAX96717_PINCTRL_RCLKOUT_CLK:
+	case MAX96717_PINCTRL_TX_ID:
+	case MAX96717_PINCTRL_RX_ID:
 	case PIN_CONFIG_SLEW_RATE:
 		ret = regmap_read(priv->regmap, reg, &val);
 		if (ret)
@@ -533,6 +548,22 @@ static int max96717_conf_pin_config_get(struct pinctrl_dev *pctldev,
 			val = MAX96717_BIAS_PULL_STRENGTH_1000000_OHM;
 		else
 			val = MAX96717_BIAS_PULL_STRENGTH_40000_OHM;
+
+		break;
+	case MAX96717_PINCTRL_TX_ID:
+		*config = pinconf_to_config_packed(MAX96717_PINCTRL_TX_EN, 0);
+
+		ret = max96717_conf_pin_config_get(pctldev, offset, config);
+		if (ret)
+			return ret;
+
+		break;
+	case MAX96717_PINCTRL_RX_ID:
+		*config = pinconf_to_config_packed(MAX96717_PINCTRL_RX_EN, 0);
+
+		ret = max96717_conf_pin_config_get(pctldev, offset, config);
+		if (ret)
+			return ret;
 
 		break;
 	default:
@@ -569,8 +600,8 @@ static int max96717_conf_pin_config_set_one(struct max96717_priv *priv,
 		break;
 	case MAX96717_PINCTRL_JITTER_COMPENSATION_EN:
 	case MAX96717_PINCTRL_PULL_STRENGTH_HIGH:
-	case MAX96717_PINCTRL_GMSL_TX_EN:
-	case MAX96717_PINCTRL_GMSL_RX_EN:
+	case MAX96717_PINCTRL_TX_EN:
+	case MAX96717_PINCTRL_RX_EN:
 	case PIN_CONFIG_OUTPUT_ENABLE:
 	case PIN_CONFIG_INPUT_ENABLE:
 	case PIN_CONFIG_OUTPUT:
@@ -578,9 +609,8 @@ static int max96717_conf_pin_config_set_one(struct max96717_priv *priv,
 
 		ret = regmap_update_bits(priv->regmap, reg, mask, val);
 		break;
-	case MAX96717_PINCTRL_GMSL_TX_ID:
-	case MAX96717_PINCTRL_GMSL_RX_ID:
-	case MAX96717_PINCTRL_RCLKOUT_CLK:
+	case MAX96717_PINCTRL_TX_ID:
+	case MAX96717_PINCTRL_RX_ID:
 	case PIN_CONFIG_SLEW_RATE:
 		val = field_prep(mask, arg);
 
@@ -603,7 +633,13 @@ static int max96717_conf_pin_config_set_one(struct max96717_priv *priv,
 		config = pinconf_to_config_packed(PIN_CONFIG_OUTPUT_ENABLE, 1);
 		return max96717_conf_pin_config_set_one(priv, offset, config);
 	case PIN_CONFIG_OUTPUT_ENABLE:
-		config = pinconf_to_config_packed(MAX96717_PINCTRL_GMSL_RX_EN, 0);
+		config = pinconf_to_config_packed(MAX96717_PINCTRL_RX_EN, 0);
+		return max96717_conf_pin_config_set_one(priv, offset, config);
+	case MAX96717_PINCTRL_TX_ID:
+		config = pinconf_to_config_packed(MAX96717_PINCTRL_TX_EN, 1);
+		return max96717_conf_pin_config_set_one(priv, offset, config);
+	case MAX96717_PINCTRL_RX_ID:
+		config = pinconf_to_config_packed(MAX96717_PINCTRL_RX_EN, 1);
 		return max96717_conf_pin_config_set_one(priv, offset, config);
 	default:
 		break;
@@ -657,28 +693,18 @@ static int max96717_mux_get_groups(struct pinctrl_dev *pctldev,
 
 static int max96717_mux_set_rclkout(struct max96717_priv *priv, unsigned int group)
 {
+	unsigned long config;
 	int ret;
 
-	/* Enable PCLK output. */
-	ret = regmap_set_bits(priv->regmap, MAX96717_REF_VTG1,
-			      MAX96717_REF_VTG1_PCLKEN);
+	config = pinconf_to_config_packed(PIN_CONFIG_SLEW_RATE,
+					  MAX96717_PIO_SLEW_FASTEST);
+	ret = max96717_conf_pin_config_set_one(priv, group, config);
 	if (ret)
 		return ret;
 
-	/* Set PCLK output to the RCLK pin. */
-	ret = regmap_update_bits(priv->regmap, MAX96717_REF_VTG1,
-				 MAX96717_REF_VTG1_PCLK_GPIO,
-				 FIELD_PREP(MAX96717_REF_VTG1_PCLK_GPIO, group));
-	if (ret)
-		return ret;
-
-	/* Enable RCLK output on PCLK. */
-	ret = regmap_set_bits(priv->regmap, MAX96717_REF_VTG1,
-			      MAX96717_REF_VTG1_RCLKEN_Y);
-	if (ret)
-		return ret;
-
-	return 0;
+	return regmap_assign_bits(priv->regmap, MAX96717_REG3,
+				  MAX96717_REG3_RCLK_ALT,
+				  group == MAX96717_RCLK_ALT_MFP);
 }
 
 static int max96717_mux_set(struct pinctrl_dev *pctldev, unsigned int selector,
@@ -738,6 +764,7 @@ static int max96717_gpio_get(struct gpio_chip *gc, unsigned int offset)
 	return pinconf_to_config_argument(config);
 }
 
+//static int max96717_gpio_set(struct gpio_chip *gc, unsigned int offset, int value) // 6.15
 static void max96717_gpio_set(struct gpio_chip *gc, unsigned int offset, int value)
 {
 	unsigned long config = pinconf_to_config_packed(PIN_CONFIG_OUTPUT, value);
@@ -746,8 +773,10 @@ static void max96717_gpio_set(struct gpio_chip *gc, unsigned int offset, int val
 
 	ret = max96717_conf_pin_config_set_one(priv, offset, config);
 	if (ret)
-		dev_err(priv->dev, "Failed to set GPIO %u output value, err: %d\n",
-			offset, ret);
+		 dev_err(priv->dev, "Failed to set GPIO %u output value, err: %d\n",
+-                       offset, ret);
+
+	// return max96717_conf_pin_config_set_one(priv, offset, config);
 }
 
 static unsigned int max96717_pipe_id(struct max96717_priv *priv,
@@ -772,16 +801,16 @@ static int max96717_set_pipe_enable(struct max_ser *ser,
 	return regmap_assign_bits(priv->regmap, MAX96717_REG2, mask, enable);
 }
 
-static int max96717_reg_read(struct max_ser *ser, unsigned int reg,
-			     unsigned int *val)
+static int __maybe_unused max96717_reg_read(struct max_ser *ser, unsigned int reg,
+					    unsigned int *val)
 {
 	struct max96717_priv *priv = ser_to_priv(ser);
 
 	return regmap_read(priv->regmap, reg, val);
 }
 
-static int max96717_reg_write(struct max_ser *ser, unsigned int reg,
-			      unsigned int val)
+static int __maybe_unused max96717_reg_write(struct max_ser *ser, unsigned int reg,
+					     unsigned int val)
 {
 	struct max96717_priv *priv = ser_to_priv(ser);
 
@@ -840,27 +869,26 @@ static int max96717_set_pipe_vcs(struct max_ser *ser,
 			      (vcs >> 8) & 0xff);
 }
 
-static int max96717_log_status(struct max_ser *ser, const char *name)
+static int max96717_log_status(struct max_ser *ser)
 {
 	struct max96717_priv *priv = ser_to_priv(ser);
 	unsigned int val;
 	int ret;
 
-	if (!priv->info->supports_tunnel_mode)
+	if (!(priv->info->modes & BIT(MAX_SERDES_GMSL_TUNNEL_MODE)))
 		return 0;
 
 	ret = regmap_read(priv->regmap, MAX96717_EXT23, &val);
 	if (ret)
 		return ret;
 
-	pr_info("%s: tun_pkt_cnt: %u\n", name, val);
+	dev_info(priv->dev, "tun_pkt_cnt: %u\n", val);
 
 	return 0;
 }
 
 static int max96717_log_pipe_status(struct max_ser *ser,
-				    struct max_ser_pipe *pipe,
-				    const char *name)
+				    struct max_ser_pipe *pipe)
 {
 	struct max96717_priv *priv = ser_to_priv(ser);
 	unsigned int index = max96717_pipe_id(priv, pipe);
@@ -871,14 +899,14 @@ static int max96717_log_pipe_status(struct max_ser *ser,
 	if (ret)
 		return ret;
 
-	pr_info("%s: \tpclkdet: %u\n", name, !!(val & MAX96717_VIDEO_TX2_PCLKDET));
+	dev_info(priv->dev, "\tpclkdet: %u\n",
+		 !!(val & MAX96717_VIDEO_TX2_PCLKDET));
 
 	return 0;
 }
 
 static int max96717_log_phy_status(struct max_ser *ser,
-				   struct max_ser_phy *phy,
-				   const char *name)
+				   struct max_ser_phy *phy)
 {
 	struct max96717_priv *priv = ser_to_priv(ser);
 	unsigned int val;
@@ -891,19 +919,19 @@ static int max96717_log_phy_status(struct max_ser *ser,
 	if (ret)
 		return ret;
 
-	pr_info("%s: \tphy_pkt_cnt: %u\n", name, val);
+	dev_info(priv->dev, "\tphy_pkt_cnt: %u\n", val);
 
 	ret = regmap_read(priv->regmap, MAX96717_EXT22, &val);
 	if (ret)
 		return ret;
 
-	pr_info("%s: \tcsi_pkt_cnt: %u\n", name, val);
+	dev_info(priv->dev, "\tcsi_pkt_cnt: %u\n", val);
 
 	ret = regmap_read(priv->regmap, MAX96717_EXT24, &val);
 	if (ret)
 		return ret;
 
-	pr_info("%s: \tphy_clk_cnt: %u\n", name, val);
+	dev_info(priv->dev, "\tphy_clk_cnt: %u\n", val);
 
 	return 0;
 }
@@ -920,6 +948,12 @@ static int max96717_init_phy(struct max_ser *ser,
 
 	if (num_data_lanes == 3 && !priv->info->supports_3_data_lanes) {
 		dev_err(priv->dev, "Unsupported 3 data lane mode\n");
+		return -EINVAL;
+	}
+
+	if (phy->mipi.flags & V4L2_MBUS_CSI2_NONCONTINUOUS_CLOCK &&
+	    !priv->info->supports_noncontinuous_clock) {
+		dev_err(priv->dev, "Unsupported non-continuous mode\n");
 		return -EINVAL;
 	}
 
@@ -958,8 +992,7 @@ static int max96717_init_phy(struct max_ser *ser,
 		return ret;
 
 	/* Configure lane polarity. */
-	val = 0;
-	for (i = 0; i < num_data_lanes; i++)
+	for (i = 0, val = 0; i < num_data_lanes; i++)
 		if (phy->mipi.lane_polarities[i + 1])
 			val |= BIT(i);
 
@@ -1035,13 +1068,9 @@ static int max96717_set_pipe_phy(struct max_ser *ser, struct max_ser_pipe *pipe,
 	if (ret)
 		return ret;
 
-	ret = regmap_assign_bits(priv->regmap, MAX96717_FRONTTOP_9,
-				 MAX96717_FRONTTOP_9_START_PORT(index, 1),
-				 phy_id == 1);
-	if (ret)
-		return ret;
-
-	return 0;
+	return regmap_assign_bits(priv->regmap, MAX96717_FRONTTOP_9,
+				  MAX96717_FRONTTOP_9_START_PORT(index, 1),
+				  phy_id == 1);
 }
 
 static int max96717_set_pipe_mode(struct max_ser *ser,
@@ -1086,39 +1115,30 @@ static int max96717_set_pipe_mode(struct max_ser *ser,
 	if (ret)
 		return ret;
 
-	ret = regmap_update_bits(priv->regmap, MAX96717_FRONTTOP_20(index),
-				 MAX96717_FRONTTOP_20_SOFT_BPP |
-				 MAX96717_FRONTTOP_20_SOFT_BPP_EN,
-				 FIELD_PREP(MAX96717_FRONTTOP_20_SOFT_BPP,
-					    mode->soft_bpp) |
-				 FIELD_PREP(MAX96717_FRONTTOP_20_SOFT_BPP_EN,
-					    !!mode->soft_bpp));
-	if (ret)
-		return ret;
-
-	return 0;
+	return regmap_update_bits(priv->regmap, MAX96717_FRONTTOP_20(index),
+				  MAX96717_FRONTTOP_20_SOFT_BPP |
+				  MAX96717_FRONTTOP_20_SOFT_BPP_EN,
+				  FIELD_PREP(MAX96717_FRONTTOP_20_SOFT_BPP,
+					     mode->soft_bpp) |
+				  FIELD_PREP(MAX96717_FRONTTOP_20_SOFT_BPP_EN,
+					     !!mode->soft_bpp));
 }
 
 static int max96717_set_i2c_xlate(struct max_ser *ser, unsigned int i,
-				  struct max_i2c_xlate *xlate)
+				  struct max_serdes_i2c_xlate *xlate)
 {
 	struct max96717_priv *priv = ser_to_priv(ser);
 	int ret;
 
-	pr_err("%s: i2c_src: %u, i2c_dst: %u\n", __func__, xlate->src, xlate->dst);
 	ret = regmap_update_bits(priv->regmap, MAX96717_I2C_2(i),
 				 MAX96717_I2C_2_SRC,
 				 FIELD_PREP(MAX96717_I2C_2_SRC, xlate->src));
 	if (ret)
 		return ret;
 
-	ret = regmap_update_bits(priv->regmap, MAX96717_I2C_3(i),
-				 MAX96717_I2C_3_DST,
-				 FIELD_PREP(MAX96717_I2C_3_DST, xlate->dst));
-	if (ret)
-		return ret;
-
-	return 0;
+	return regmap_update_bits(priv->regmap, MAX96717_I2C_3(i),
+				  MAX96717_I2C_3_DST,
+				  FIELD_PREP(MAX96717_I2C_3_DST, xlate->dst));
 }
 
 static int max96717_set_tunnel_enable(struct max_ser *ser, bool enable)
@@ -1129,9 +1149,146 @@ static int max96717_set_tunnel_enable(struct max_ser *ser, bool enable)
 				  MAX96717_EXT11_TUN_MODE, enable);
 }
 
-static const struct max_phys_config max96717_phys_configs[] = {
+static int max96717_set_tpg_timings(struct max96717_priv *priv,
+				    const struct max_serdes_tpg_timings *tm,
+				    unsigned int index)
+{
+	const struct reg_sequence regs[] = {
+		REG_SEQUENCE_3(MAX96717_VTX2_VS_DLY_2(index), tm->vs_dly),
+		REG_SEQUENCE_3(MAX96717_VTX5_VS_HIGH_2(index), tm->vs_high),
+		REG_SEQUENCE_3(MAX96717_VTX8_VS_LOW_2(index), tm->vs_low),
+		REG_SEQUENCE_3(MAX96717_VTX11_V2H_2(index), tm->v2h),
+		REG_SEQUENCE_2(MAX96717_VTX14_HS_HIGH_1(index), tm->hs_high),
+		REG_SEQUENCE_2(MAX96717_VTX16_HS_LOW_1(index), tm->hs_low),
+		REG_SEQUENCE_2(MAX96717_VTX18_HS_CNT_1(index), tm->hs_cnt),
+		REG_SEQUENCE_3(MAX96717_VTX20_V2D_2(index), tm->v2d),
+		REG_SEQUENCE_2(MAX96717_VTX23_DE_HIGH_1(index), tm->de_high),
+		REG_SEQUENCE_2(MAX96717_VTX25_DE_LOW_1(index), tm->de_low),
+		REG_SEQUENCE_2(MAX96717_VTX27_DE_CNT_1(index), tm->de_cnt),
+	};
+	int ret;
+
+	ret = regmap_multi_reg_write(priv->regmap, regs, ARRAY_SIZE(regs));
+	if (ret)
+		return ret;
+
+	return regmap_write(priv->regmap, MAX96717_VTX0(index),
+			    FIELD_PREP(MAX96717_VTX0_VTG_MODE,
+				       MAX96717_VTX0_VTG_MODE_FREE_RUNNING) |
+			    FIELD_PREP(MAX96717_VTX0_DE_INV, tm->de_inv) |
+			    FIELD_PREP(MAX96717_VTX0_HS_INV, tm->hs_inv) |
+			    FIELD_PREP(MAX96717_VTX0_VS_INV, tm->vs_inv) |
+			    FIELD_PREP(MAX96717_VTX0_GEN_DE, tm->gen_de) |
+			    FIELD_PREP(MAX96717_VTX0_GEN_HS, tm->gen_hs) |
+			    FIELD_PREP(MAX96717_VTX0_GEN_VS, tm->gen_vs));
+}
+
+static int max96717_set_tpg_clk(struct max96717_priv *priv, u32 clock,
+				unsigned int index)
+{
+	u8 pclk_src;
+
+	switch (clock) {
+	case 25000000:
+		pclk_src = MAX96717_VTX1_PATGEN_CLK_SRC_25MHZ;
+		break;
+	case 75000000:
+		pclk_src = MAX96717_VTX1_PATGEN_CLK_SRC_75MHZ;
+		break;
+	case 150000000:
+		pclk_src = MAX96717_VTX1_PATGEN_CLK_SRC_150MHZ;
+		break;
+	case 375000000:
+		pclk_src = MAX96717_VTX1_PATGEN_CLK_SRC_375MHZ;
+		break;
+	case 0:
+		return 0;
+	default:
+		return -EINVAL;
+	}
+
+	return regmap_update_bits(priv->regmap, MAX96717_VTX1(index),
+				  MAX96717_VTX1_PATGEN_CLK_SRC,
+				  FIELD_PREP(MAX96717_VTX1_PATGEN_CLK_SRC,
+					     pclk_src));
+}
+
+static int max96717_set_tpg_mode(struct max96717_priv *priv, bool enable,
+				 unsigned int index)
+{
+	unsigned int patgen_mode;
+
+	switch (priv->ser.tpg_pattern) {
+	case MAX_SERDES_TPG_PATTERN_GRADIENT:
+		patgen_mode = MAX96717_VTX29_PATGEN_MODE_GRADIENT;
+		break;
+	case MAX_SERDES_TPG_PATTERN_CHECKERBOARD:
+		patgen_mode = MAX96717_VTX29_PATGEN_MODE_CHECKER;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return regmap_update_bits(priv->regmap, MAX96717_VTX29(index),
+				  MAX96717_VTX29_PATGEN_MODE,
+				  FIELD_PREP(MAX96717_VTX29_PATGEN_MODE,
+					     enable ? patgen_mode
+						    : MAX96717_VTX29_PATGEN_MODE_DISABLED));
+}
+
+static int max96717_set_tpg(struct max_ser *ser,
+			    const struct max_serdes_tpg_entry *entry)
+{
+	struct max96717_priv *priv = ser_to_priv(ser);
+	/*
+	 * MAX9295A supports multiple pipes, each with a pattern generator,
+	 * use only the first pipe for simplicity.
+	 */
+	unsigned int index = max96717_pipe_id(priv, &ser->pipes[0]);
+	struct max_serdes_tpg_timings timings = { 0 };
+	int ret;
+
+	ret = max_serdes_get_tpg_timings(entry, &timings);
+	if (ret)
+		return ret;
+
+	ret = max96717_set_tpg_timings(priv, &timings, index);
+	if (ret)
+		return ret;
+
+	ret = max96717_set_tpg_clk(priv, timings.clock, index);
+	if (ret)
+		return ret;
+
+	return max96717_set_tpg_mode(priv, entry, index);
+}
+
+static const struct max_serdes_phys_config max96717_phys_configs[] = {
 	{ { 4 } },
 };
+
+static int max96717_init_tpg(struct max_ser *ser)
+{
+	struct max96717_priv *priv = ser_to_priv(ser);
+	/*
+	 * MAX9295A supports multiple pipes, each with a pattern generator,
+	 * use only the first pipe for simplicity.
+	 */
+	unsigned int index = max96717_pipe_id(priv, &ser->pipes[0]);
+
+	const struct reg_sequence regs[] = {
+		{ MAX96717_VTX30_GRAD_INCR(index), MAX_SERDES_GRAD_INCR },
+		REG_SEQUENCE_3_LE(MAX96717_VTX31_CHKR_A_L(index),
+				  MAX_SERDES_CHECKER_COLOR_A),
+		REG_SEQUENCE_3_LE(MAX96717_VTX34_CHKR_B_L(index),
+				  MAX_SERDES_CHECKER_COLOR_B),
+		{ MAX96717_VTX37_CHKR_RPT_A(index), MAX_SERDES_CHECKER_SIZE },
+		{ MAX96717_VTX38_CHKR_RPT_B(index), MAX_SERDES_CHECKER_SIZE },
+		{ MAX96717_VTX39_CHKR_ALT(index), MAX_SERDES_CHECKER_SIZE },
+	};
+
+	return regmap_multi_reg_write(priv->regmap, regs, ARRAY_SIZE(regs));
+}
 
 static int max96717_init(struct max_ser *ser)
 {
@@ -1155,15 +1312,17 @@ static int max96717_init(struct max_ser *ser)
 			return ret;
 	}
 
-	return 0;
+	return max96717_init_tpg(ser);
 }
 
 static const struct pinctrl_ops max96717_ctrl_ops = {
 	.get_groups_count = max96717_ctrl_get_groups_count,
 	.get_group_name = max96717_ctrl_get_group_name,
 	.get_group_pins = max96717_ctrl_get_group_pins,
+#ifdef CONFIG_OF
 	.dt_node_to_map = pinconf_generic_dt_node_to_map_pin,
 	.dt_free_map = pinconf_generic_dt_free_map,
+#endif
 };
 
 static const struct pinconf_ops max96717_conf_ops = {
@@ -1179,19 +1338,35 @@ static const struct pinmux_ops max96717_mux_ops = {
 	.set_mux = max96717_mux_set,
 };
 
+static const struct max_serdes_tpg_entry max96717_tpg_entries[] = {
+	MAX_TPG_ENTRY_640X480P60_RGB888,
+	MAX_TPG_ENTRY_1920X1080P30_RGB888,
+	MAX_TPG_ENTRY_1920X1080P60_RGB888,
+};
+
 static const struct max_ser_ops max96717_ops = {
 	.num_i2c_xlates = 2,
 	.phys_configs = {
 		.num_configs = ARRAY_SIZE(max96717_phys_configs),
 		.configs = max96717_phys_configs,
 	},
+	.tpg_entries = {
+		.num_entries = ARRAY_SIZE(max96717_tpg_entries),
+		.entries = max96717_tpg_entries,
+	},
+	.tpg_mode = MAX_SERDES_GMSL_PIXEL_MODE,
+	.tpg_patterns = BIT(MAX_SERDES_TPG_PATTERN_CHECKERBOARD) |
+			BIT(MAX_SERDES_TPG_PATTERN_GRADIENT),
+#ifdef CONFIG_VIDEO_ADV_DEBUG
 	.reg_read = max96717_reg_read,
 	.reg_write = max96717_reg_write,
+#endif
 	.log_status = max96717_log_status,
 	.log_pipe_status = max96717_log_pipe_status,
 	.log_phy_status = max96717_log_phy_status,
 	.init = max96717_init,
 	.set_i2c_xlate = max96717_set_i2c_xlate,
+	.set_tpg = max96717_set_tpg,
 	.init_phy = max96717_init_phy,
 	.set_phy_active = max96717_set_phy_active,
 	.set_pipe_enable = max96717_set_pipe_enable,
@@ -1205,14 +1380,22 @@ static const struct max_ser_ops max96717_ops = {
 
 struct max96717_pll_predef_freq {
 	unsigned long freq;
+	bool is_rclk;
 	bool is_alt;
 	u8 val;
+	u8 rclksel;
 };
 
 static const struct max96717_pll_predef_freq max96717_predef_freqs[] = {
-	{ 13500000, true,  0 }, { 19200000, false, 0 },
-	{ 24000000, true,  1 }, { 27000000, false, 1 },
-	{ 37125000, false, 2 }, { 74250000, false, 3 },
+	{  6250000, true,  false, 0, 2 },
+	{ 12500000, true,  false, 0, 1 },
+	{ 13500000, false, true,  0, 3 },
+	{ 19200000, false, false, 0, 3 },
+	{ 24000000, false, true,  1, 3 },
+	{ 25000000, true,  false, 0, 0 },
+	{ 27000000, false, false, 1, 3 },
+	{ 37125000, false, false, 2, 3 },
+	{ 74250000, false, false, 3, 3 },
 };
 
 static unsigned long
@@ -1260,19 +1443,30 @@ static long max96717_clk_round_rate(struct clk_hw *hw, unsigned long rate,
 static int max96717_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 				 unsigned long parent_rate)
 {
+	const struct max96717_pll_predef_freq *predef_freq;
 	struct max96717_priv *priv = clk_hw_to_priv(hw);
 	unsigned int val, idx;
 	int ret = 0;
 
 	idx = max96717_clk_find_best_index(priv, rate);
+	predef_freq = &max96717_predef_freqs[idx];
+
+	ret = regmap_update_bits(priv->regmap, MAX96717_REG3,
+				 MAX96717_REG3_RCLKSEL,
+				 FIELD_PREP(MAX96717_REG3_RCLKSEL,
+					    predef_freq->rclksel));
+	if (ret)
+		return ret;
 
 	val = FIELD_PREP(MAX96717_REF_VTG0_REFGEN_PREDEF_FREQ,
-			 max96717_predef_freqs[idx].val);
+			 predef_freq->val);
 
-	if (max96717_predef_freqs[idx].is_alt)
+	if (predef_freq->is_alt)
 		val |= MAX96717_REF_VTG0_REFGEN_PREDEF_FREQ_ALT;
+	if (!predef_freq->is_rclk)
+		val |= MAX96717_REF_VTG0_REFGEN_EN;
 
-	val |= MAX96717_REF_VTG0_REFGEN_RST | MAX96717_REF_VTG0_REFGEN_EN;
+	val |= MAX96717_REF_VTG0_REFGEN_RST;
 
 	ret = regmap_write(priv->regmap, MAX96717_REF_VTG0, val);
 	if (ret)
@@ -1314,18 +1508,9 @@ static int max96717_register_clkout(struct max96717_priv *priv)
 {
 	struct device *dev = &priv->client->dev;
 	struct clk_init_data init = { .ops = &max96717_clk_ops };
-	unsigned long config;
 	int ret;
 
-	config = pinconf_to_config_packed(MAX96717_PINCTRL_RCLKOUT_CLK,
-					  MAX96717_REG3_RCLKSEL_REFERENCE_PLL);
-	ret = max96717_conf_pin_config_set_one(priv, 4, config);
-	if (ret)
-		return ret;
-
-	config = pinconf_to_config_packed(PIN_CONFIG_SLEW_RATE,
-					  MAX96717_PIO_SLEW_FASTEST);
-	ret = max96717_conf_pin_config_set_one(priv, 4, config);
+	ret = max96717_mux_set_rclkout(priv, MAX96717_RCLK_MFP);
 	if (ret)
 		return ret;
 
@@ -1363,8 +1548,6 @@ static int max96717_gpiochip_probe(struct max96717_priv *priv)
 	struct device *dev = priv->dev;
 	int ret;
 
-	pr_err("max96717_gpiochip_probe adaptor %x addr %x\n",
-	       priv->client->adapter->nr, priv->client->addr);
 	priv->pctldesc = (struct pinctrl_desc) {
 		.owner = THIS_MODULE,
 		.name = MAX96717_PINCTRL_NAME,
@@ -1399,10 +1582,10 @@ static int max96717_gpiochip_probe(struct max96717_priv *priv)
 		.direction_input = max96717_gpio_direction_input,
 		.direction_output = max96717_gpio_direction_output,
 		.get = max96717_gpio_get,
-		.set = max96717_gpio_set,
+		//.set_rv = max96717_gpio_set,
+		.set = max96717_gpio_set, //6.15
 	};
 
-	pr_err("max96717_gpiochip_probe complete\n");
 	return devm_gpiochip_add_data(dev, &priv->gc, priv);
 }
 
@@ -1412,9 +1595,6 @@ static int max96717_probe(struct i2c_client *client)
 	struct max96717_priv *priv;
 	struct max_ser_ops *ops;
 	int ret;
-
-	pr_err("max9295a_probe adaptor %x addr %x\n", client->adapter->nr,
-	       client->addr);
 
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
@@ -1440,10 +1620,10 @@ static int max96717_probe(struct i2c_client *client)
 
 	*ops = max96717_ops;
 
-	if (priv->info->supports_tunnel_mode)
+	if (priv->info->modes & BIT(MAX_SERDES_GMSL_TUNNEL_MODE))
 		ops->set_tunnel_enable = max96717_set_tunnel_enable;
 
-	ops->supports_noncontinuous_clock = priv->info->supports_noncontinuous_clock;
+	ops->modes = priv->info->modes;
 	ops->num_pipes = priv->info->num_pipes;
 	ops->num_dts_per_pipe = priv->info->num_dts_per_pipe;
 	ops->num_phys = priv->info->num_phys;
@@ -1472,6 +1652,7 @@ static void max96717_remove(struct i2c_client *client)
 }
 
 static const struct max96717_chip_info max9295a_info = {
+	.modes = BIT(MAX_SERDES_GMSL_PIXEL_MODE),
 	.num_pipes = 4,
 	.num_dts_per_pipe = 2,
 	.pipe_hw_ids = { 0, 1, 2, 3 },
@@ -1480,9 +1661,10 @@ static const struct max96717_chip_info max9295a_info = {
 };
 
 static const struct max96717_chip_info max96717_info = {
+	.modes = BIT(MAX_SERDES_GMSL_PIXEL_MODE) |
+		 BIT(MAX_SERDES_GMSL_TUNNEL_MODE),
 	.supports_3_data_lanes = true,
 	.supports_pkt_cnt = true,
-	.supports_tunnel_mode = true,
 	.supports_noncontinuous_clock = true,
 	.num_pipes = 1,
 	.num_dts_per_pipe = 4,
@@ -1491,13 +1673,11 @@ static const struct max96717_chip_info max96717_info = {
 	.phy_hw_ids = { 1 },
 };
 
-#ifdef CONFIG_ACPI
 static const struct acpi_device_id max9295a_acpi_ids[] = {
-	{ "INTC1138", .driver_data = (kernel_ulong_t)&max9295a_info},
-	{}
+       { "INTC1138", .driver_data = (kernel_ulong_t)&max9295a_info},
+       {}
 };
 MODULE_DEVICE_TABLE(acpi, max9295a_acpi_ids);
-#endif
 
 static const struct of_device_id max96717_of_ids[] = {
 	{ .compatible = "maxim,max9295a", .data = &max9295a_info },
@@ -1520,6 +1700,7 @@ static struct i2c_driver max96717_i2c_driver = {
 
 module_i2c_driver(max96717_i2c_driver);
 
+MODULE_IMPORT_NS(MAX_SERDES);
 MODULE_DESCRIPTION("MAX96717 GMSL2 Serializer Driver");
 MODULE_AUTHOR("Cosmin Tanislav <cosmin.tanislav@analog.com>");
 MODULE_LICENSE("GPL");
